@@ -2,7 +2,20 @@
 """
 download_episodes.py
 --------------------
-Complete podcast episode download workflow for the Rock and Roll Geek Show archive on podbean.com.
+Complete podcast episode download workflow for the Rock and Roll Geek Show archive.
+
+The script supports two sources, selected automatically from BASE_URL:
+
+* Podbean (BASE_URL host is www.podbean.com) - the HTML-scraping workflow below.
+* Any other host (e.g. the WordPress RSS feed at
+  https://www.americanheartbreak.com/rnrgeekwp/feed/) - the feed is parsed
+  directly: each <item> yields a description.txt (converted from the HTML body),
+  the enclosure audio file, and a metadata.json, saved to a folder named to match
+  the Podbean layout ("YYYY-MM-DD - <Show Title>"). Because the RSS and Podbean
+  titles may differ slightly, any existing episode folder with the same date is
+  treated as a duplicate and is not downloaded again.
+
+Podbean workflow:
 
 1. Download podcast list pages from Podbean
    - Downloads all HTML pages (page001.html, page002.html, etc.)
@@ -36,6 +49,7 @@ Configuration:
     - DELAY_IN_SEC: Delay between downloading individual episodes
 """
 
+import html
 import json
 import logging
 import os
@@ -43,6 +57,8 @@ import pathlib
 import random
 import re
 import time
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import requests
@@ -80,6 +96,17 @@ BASE_URL = "https://www.americanheartbreak.com/rnrgeekwp/feed/"
 NUM_PAGES = 10  # TODO: set this to the actual number of pages (accurate as of November 2025)
 #NUM_PAGES = 270  # TODO: set this to the actual number of pages (accurate as of November 2025)
 PAGE_DELAY_IN_SEC = 1  # delay between downloading podcast list pages
+
+# When BASE_URL points at this host the Podbean HTML-scraping workflow is used;
+# any other host is treated as an RSS feed and parsed directly.
+PODBEAN_HOST = "www.podbean.com"
+
+# Maximum number of RSS <item>s to parse per run (feeds may contain hundreds).
+# Items are processed newest-first, so this keeps the most recent episodes.
+MAX_RSS_EPISODES = 10
+
+# XML namespace for the WordPress feed's full-body <content:encoded> element.
+CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}"
 
 # Episode link extraction configuration
 DEFAULT_INPUT_DIR = pathlib.Path("./output_podbean")
@@ -409,6 +436,194 @@ def process_episode(page_url: str, root_dir: pathlib.Path) -> None:
         logger.exception(f"Media download failed for {content_url}: {exc}")
 
 
+def is_podbean_feed(url: str) -> bool:
+    """Return True when *url* points at the Podbean host (HTML-scraping workflow)."""
+    return (urlparse(url).hostname or "").lower() == PODBEAN_HOST
+
+
+def html_to_text(html_content: str) -> str:
+    """
+    Convert an RSS item's HTML body (``content:encoded`` or ``description``) into
+    the plain, lightly-formatted text used for description.txt, reproducing the
+    layout of the existing Podbean episode descriptions.
+
+    Rules (derived from the Podbean descriptions):
+      * ``<iframe>``/``<script>`` blocks (embedded players) are dropped entirely.
+      * ``<br>`` becomes a single line break, absorbing any whitespace that
+        immediately follows it (e.g. the feed's pretty-printing newline).
+      * Whitespace that merely separates block tags in the source collapses to a
+        single line break; tags with no whitespace between them stay joined.
+      * Other inline whitespace (e.g. Apple-converted-space spans) is preserved.
+      * The ``&nbsp;`` entity is rendered as an ordinary space; literal non-breaking
+        spaces already present in the text are left untouched.
+      * Remaining HTML entities are decoded last.
+    """
+    text = html_content or ""
+
+    # Drop embedded players / scripts.
+    text = re.sub(r"<iframe\b[^>]*>.*?</iframe>", "", text, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<script\b[^>]*>.*?</script>", "", text, flags=re.IGNORECASE | re.DOTALL)
+
+    # <br> -> a forced line break, consuming any trailing whitespace (including
+    # the source newline that usually follows it in the feed).
+    forced_break = "\x00"
+    text = re.sub(r"<br\s*/?>\s*", forced_break, text, flags=re.IGNORECASE)
+
+    # Remove every remaining tag, keeping the literal whitespace between tags so
+    # block boundaries can still be detected below.
+    text = re.sub(r"<[^>]+>", "", text)
+
+    # Source newlines (plus following indentation) between blocks collapse to one
+    # line break; any inline spaces before the newline are preserved.
+    text = re.sub(r"\r?\n[ \t\r\n]*", "\n", text)
+
+    # Apply the forced <br> breaks.
+    text = text.replace(forced_break, "\n")
+
+    # &nbsp; renders as a plain space; other entities decode normally.
+    text = re.sub(r"&nbsp;", " ", text, flags=re.IGNORECASE)
+    text = html.unescape(text)
+
+    # Never more than one blank line; trim leading/trailing blank lines.
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def existing_episode_for_date(root_dir: pathlib.Path, date_published: str) -> pathlib.Path | None:
+    """
+    Return an existing episode folder whose name starts with *date_published*
+    (``YYYY-MM-DD``), or None. Used to treat same-date folders as duplicates even
+    when the RSS and Podbean titles differ slightly.
+    """
+    if not root_dir.exists():
+        return None
+    for child in root_dir.iterdir():
+        if child.is_dir() and child.name.startswith(date_published):
+            return child
+    return None
+
+
+def process_rss_item(item: ET.Element, root_dir: pathlib.Path) -> None:
+    """Save description.txt, metadata.json, and the enclosure audio for one feed <item>."""
+    title    = html.unescape((item.findtext("title") or "").strip())
+    link     = (item.findtext("link") or "").strip()
+    guid     = (item.findtext("guid") or "").strip()
+    pub_raw  = (item.findtext("pubDate") or "").strip()
+
+    enclosure   = item.find("enclosure")
+    content_url = enclosure.get("url") if enclosure is not None else None
+
+    # Prefer the full <content:encoded> body; fall back to the (often truncated)
+    # <description> excerpt if it is missing.
+    body = item.findtext(CONTENT_NS + "encoded") or item.findtext("description") or ""
+
+    if not (title and content_url and pub_raw):
+        logger.warning(f"Missing required fields in item: {title or link or guid or '<unknown>'}")
+        return
+
+    try:
+        date_published = parsedate_to_datetime(pub_raw).strftime("%Y-%m-%d")
+    except Exception as exc:
+        logger.warning(f"Could not parse pubDate '{pub_raw}' for '{title}': {exc}")
+        return
+
+    # Any existing folder for this date is the same episode - skip it.
+    existing = existing_episode_for_date(root_dir, date_published)
+    if existing is not None:
+        logger.info(f"SKIP - Episode for {date_published} already exists: {existing.name}")
+        return
+
+    description = html_to_text(body) or "No Description"
+
+    # Folder name (date + safe episode title), matching the Podbean layout.
+    folder_name = sanitize_name(f"{date_published} - {title}")
+    episode_dir = root_dir / folder_name
+    logger.info(f"Downloading episode assets to folder: {episode_dir.name}")
+    episode_dir.mkdir(parents=True, exist_ok=True)
+
+    # metadata.json - same key shape as the Podbean (JSON-LD) path so the rest of
+    # the tooling (episode_already_exists, get_downloaded_urls) keeps working.
+    metadata = {
+        "@context": "http://schema.org",
+        "@type": "PodcastEpisode",
+        "url": link or guid,
+        "name": title,
+        "datePublished": date_published,
+        "description": description,
+        "associatedMedia": {
+            "@type": "MediaObject",
+            "contentUrl": content_url,
+        },
+        "guid": guid,
+        "pubDate": pub_raw,
+    }
+    metadata_file = episode_dir / "metadata.json"
+    try:
+        with open(metadata_file, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, ensure_ascii=False, indent=2)
+    except Exception as exc:
+        logger.warning(f"Could not write metadata to {metadata_file}: {exc}")
+
+    desc_file = episode_dir / "description.txt"
+    try:
+        with open(desc_file, "w", encoding="utf-8") as f:
+            f.write(description)
+    except Exception as exc:
+        logger.warning(f"Could not write description to {desc_file}: {exc}")
+
+    # Download the enclosure using its original filename.
+    media_name = filename_from_contenturl(content_url)
+    media_file = episode_dir / media_name
+    try:
+        download_file(content_url, media_file)
+        logger.info(f"Media saved to {media_file}")
+    except Exception as exc:
+        logger.exception(f"Media download failed for {content_url}: {exc}")
+
+
+def download_rss_episodes(feed_url: str, root_dir: pathlib.Path, delay: float = DELAY_IN_SEC,
+                          max_episodes: int = MAX_RSS_EPISODES) -> None:
+    """
+    Fetch the RSS feed at *feed_url*, then save up to *max_episodes* <item>s as
+    episode folders. Items are taken in feed order (newest first); a non-positive
+    *max_episodes* means no limit.
+    """
+    logger.info(f"Fetching RSS feed: {feed_url}")
+    headers = {"User-Agent": get_random_user_agent()}
+    try:
+        resp = requests.get(feed_url, headers=headers, timeout=HTTP_TIMEOUT)
+        resp.raise_for_status()
+        feed_xml = resp.content  # bytes - let ElementTree honor the XML encoding declaration
+    except Exception as exc:
+        logger.error(f"Failed to fetch RSS feed {feed_url}: {exc}")
+        return
+
+    try:
+        root = ET.fromstring(feed_xml)
+    except ET.ParseError as exc:
+        logger.error(f"Could not parse RSS feed {feed_url}: {exc}")
+        return
+
+    channel = root.find("channel")
+    items = channel.findall("item") if channel is not None else []
+    total = len(items)
+    if max_episodes > 0 and total > max_episodes:
+        logger.info(f"Found {total} item(s) in feed; limiting to the first {max_episodes}")
+        items = items[:max_episodes]
+    else:
+        logger.info(f"Found {total} item(s) in feed")
+
+    root_dir.mkdir(parents=True, exist_ok=True)
+
+    for i, item in enumerate(items, start=1):
+        logger.info(f"\n{'='*70}")
+        logger.info(f"Episode {i}/{len(items)}")
+        logger.info(f"{'='*70}")
+        process_rss_item(item, root_dir)
+        if delay > 0:
+            time.sleep(delay)
+
+
 def get_downloaded_urls(root_dir: pathlib.Path) -> set[str]:
     """
     Scan the output directory for already downloaded episodes and return a set of their URLs.
@@ -457,11 +672,24 @@ def get_downloaded_urls(root_dir: pathlib.Path) -> set[str]:
 
 def main() -> None:
     """
-    Complete workflow:
+    Complete workflow.
+
+    When BASE_URL is not the Podbean host it is treated as an RSS feed and parsed
+    directly. Otherwise the Podbean HTML-scraping workflow runs:
     1. Download podcast list pages from Podbean
     2. Extract episode URLs from downloaded pages
     3. Download each episode's metadata, description, and audio file
     """
+    if not is_podbean_feed(BASE_URL):
+        logger.info("=" * 70)
+        logger.info("RSS MODE: parsing feed and downloading episodes")
+        logger.info("=" * 70)
+        download_rss_episodes(BASE_URL, OUTPUT_ROOT)
+        logger.info("=" * 70)
+        logger.info("COMPLETE: All episodes processed")
+        logger.info("=" * 70)
+        return
+
     # Step 1: Download podcast list pages from Podbean
     logger.info("=" * 70)
     logger.info("STEP 1: Downloading podcast list pages from Podbean")

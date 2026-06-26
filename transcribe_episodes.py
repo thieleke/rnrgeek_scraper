@@ -65,7 +65,7 @@ FFMPEG_EXECUTABLE = WHISPER_PATH / "ffmpeg.exe"
 # TODO: Update these settings for your LLM server
 OPENAI_API_URL = "http://10.0.0.1:1234/v1/chat/completions"  # TODO: Update with your LLM server URL or service
 OPENAI_API_KEY = ""  # Some servers require this, even if it's a placeholder
-OPENAI_MODEL = "local-model"  # Model name (often ignored by local servers)
+OPENAI_MODEL = "gemma4-26b-q4-qat-mtp"  # Model name (often ignored by local servers)
 OPENAI_MAX_TOKENS = 65535 * 4  # Maximum tokens for the summary response
 OPENAI_TEMPERATURE = 0.5  # Temperature for response generation (0.0 = deterministic, 1.0 = creative)
 
