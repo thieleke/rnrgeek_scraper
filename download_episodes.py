@@ -74,8 +74,11 @@ logger.addHandler(file_handler)
 logger.propagate = False
 
 # Podcast page download configuration
-BASE_URL = "https://www.podbean.com/podcast-detail/nmr9z-42c7f/The-Rock-and-Roll-Geek-Show-Podcast?page="
-NUM_PAGES = 270  # TODO: set this to the actual number of pages (accurate as of November 2025)
+BASE_URL = "https://www.americanheartbreak.com/rnrgeekwp/feed/"
+#BASE_URL = "https://www.podbean.com/podcast-detail/7sk5c-20d9d/The-Rock-and-Roll-Geek-Show-Podcast?page="
+#BASE_URL = "https://www.podbean.com/podcast-detail/nmr9z-42c7f/The-Rock-and-Roll-Geek-Show-Podcast?page="
+NUM_PAGES = 10  # TODO: set this to the actual number of pages (accurate as of November 2025)
+#NUM_PAGES = 270  # TODO: set this to the actual number of pages (accurate as of November 2025)
 PAGE_DELAY_IN_SEC = 1  # delay between downloading podcast list pages
 
 # Episode link extraction configuration

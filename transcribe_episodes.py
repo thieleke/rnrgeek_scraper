@@ -45,7 +45,7 @@ logger.addHandler(file_handler)
 logger.propagate = False
 
 # Configuration - UPDATE THESE PATHS FOR YOUR SYSTEM
-OUTPUT_ROOT = pathlib.Path("t:/")  # TODO: Update this path
+OUTPUT_ROOT = pathlib.Path("./episodes")  # TODO: Update this path
 
 # Windows example: pathlib.Path("C:/whisper")
 # macOS/Linux example: pathlib.Path("/usr/local/bin")
@@ -66,7 +66,7 @@ FFMPEG_EXECUTABLE = WHISPER_PATH / "ffmpeg.exe"
 OPENAI_API_URL = "http://10.0.0.1:1234/v1/chat/completions"  # TODO: Update with your LLM server URL or service
 OPENAI_API_KEY = ""  # Some servers require this, even if it's a placeholder
 OPENAI_MODEL = "local-model"  # Model name (often ignored by local servers)
-OPENAI_MAX_TOKENS = 65535  # Maximum tokens for the summary response
+OPENAI_MAX_TOKENS = 65535 * 4  # Maximum tokens for the summary response
 OPENAI_TEMPERATURE = 0.5  # Temperature for response generation (0.0 = deterministic, 1.0 = creative)
 
 # Audio/video file extensions to process
@@ -172,7 +172,7 @@ def detect_ai_transcription_stutter_error(transcript_file: pathlib.Path, max_dup
     return False
 
 
-def ai_summarize_episode(transcript_file: pathlib.Path) -> bool:
+def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_API_URL) -> bool:
     """
     Generate an AI summary of a podcast episode transcript using an OpenAI-compatible API.
 
@@ -247,7 +247,7 @@ def ai_summarize_episode(transcript_file: pathlib.Path) -> bool:
 
         # Make the API request
         response = requests.post(
-            OPENAI_API_URL,
+            api_url,
             headers=headers,
             json=payload,
             timeout=900  # 15 minute timeout for long transcripts
@@ -278,6 +278,7 @@ def ai_summarize_episode(transcript_file: pathlib.Path) -> bool:
         raise
     except requests.exceptions.RequestException as exc:
         logger.error(f"FAILED - API request error for {transcript_file.name}: {exc}")
+        logger.info("TIP - LLM unavailable. Transcription saved; run again for a second pass to generate the AI summary.")
         return False
     except json.JSONDecodeError as exc:
         logger.error(f"FAILED - Invalid JSON response for {transcript_file.name}: {exc}")
@@ -417,7 +418,7 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
             temp_wav_file.unlink()
 
 
-def generate_episode_keywords(episode_dir: pathlib.Path, api_url: str = "http://10.0.0.1:1234/v1/chat/completions", api_key: str = "", model: str = "local-model") -> bool:
+def generate_episode_keywords(episode_dir: pathlib.Path, api_url: str = OPENAI_API_URL, api_key: str = "", model: str = "local-model") -> bool:
     """
     Generate a JSON keyword list for an episode based on its description and AI summary.
 
@@ -699,6 +700,31 @@ code{{
   border-radius:3px;
 }}
 
+/* ------------- Back Button ------------- */
+.back-button{{
+  display: inline-block;
+  margin-bottom: 1.5rem;
+  padding: 0.5rem 1rem;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}}
+.back-button:hover{{
+  background: #E8E8E8;
+}}
+.back-button svg{{
+  width: 1rem;
+  height: 1rem;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+  fill: var(--accent);
+}}
+
 /* ------------- Audio Player ------------- */
 .audio-player-container{{
   margin: 1.5rem 0;
@@ -859,7 +885,13 @@ audio::-webkit-media-controls-pause-button{{
             return f"<p>{escape_html(markdown_text)}</p>"
 
     # Build the body content
-    body_content = f"<h1>{escape_html(page_title)}</h1>\n"
+    body_content = f"""<button class="back-button" onclick="window.history.back()">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
+  </svg>
+  Back
+</button>
+<h1>{escape_html(page_title)}</h1>\n"""
 
     # Add embedded audio player if the podbean content_url is available
     if content_url:
@@ -905,13 +937,13 @@ audio::-webkit-media-controls-pause-button{{
         body_content += f"""
 <div class="transcript-section">
   <h2>Transcript</h2>
-  <div class="transcript-toggle" onclick="toggleTranscript()">
+  <div class="transcript-toggle active" onclick="toggleTranscript()">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
       <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
     </svg>
-    Show Transcript
+    Hide Transcript
   </div>
-  <div class="transcript-content" id="transcriptContent">
+  <div class="transcript-content active" id="transcriptContent">
     <pre>{escape_html(transcript_content)}</pre>
     <pre>{escape_html(keywords)}</pre>
   </div>
@@ -936,16 +968,11 @@ function toggleTranscript() {{
     # Combine everything
     html_content = html_prefix.format(title=escape_html(page_title)) + body_content + html_suffix
 
-    # Write to temp file first, then rename (atomic operation)
-    temp_html_file = html_file.with_suffix('.tmp')
     try:
-        with open(temp_html_file, 'w', encoding='utf-8') as f:
+        with open(html_file, 'w+', encoding='utf-8') as f:
             f.write(html_content)
-        temp_html_file.rename(html_file)
     except Exception as write_exc:
         logger.error(f"Failed to write HTML file for {episode_dir.name}: {write_exc}")
-        if temp_html_file.exists():
-            temp_html_file.unlink()
         return False
 
     logger.info(f"SUCCESS - HTML generated: {html_file.name}")
@@ -1017,7 +1044,7 @@ def generate_all_html(root_dir: pathlib.Path = OUTPUT_ROOT) -> None:
     logger.info("=" * 70)
 
 
-def generate_all_keywords(root_dir: pathlib.Path = OUTPUT_ROOT, api_url: str = "http://10.0.0.1:1234/v1/chat/completions", api_key: str = "", model: str = "local-model") -> None:
+def generate_all_keywords(root_dir: pathlib.Path = OUTPUT_ROOT, api_url: str = OPENAI_API_URL, api_key: str = "", model: str = "local-model") -> None:
     """
     Generate keyword lists for all episodes in the root directory.
 
@@ -1113,12 +1140,12 @@ def main():
         if not WHISPER_EXECUTABLE.exists():
             logger.error(f"Whisper executable not found: {WHISPER_EXECUTABLE}")
             logger.error("Please update WHISPER_PATH in the script configuration")
-            sys.exit(1)
+            #sys.exit(1)
 
         if not MODEL_FILE.exists():
             logger.error(f"Model file not found: {MODEL_FILE}")
             logger.error("Please update MODELS_PATH in the script configuration")
-            sys.exit(1)
+            #sys.exit(1)
 
         logger.info(f"Whisper executable: {WHISPER_EXECUTABLE}")
         logger.info(f"Model file: {MODEL_FILE}")
@@ -1128,6 +1155,7 @@ def main():
 
         # Get all episode directories
         episode_dirs = [d for d in OUTPUT_ROOT.iterdir() if d.is_dir()]
+        episode_dirs.sort(reverse=True)
         logger.info(f"Found {len(episode_dirs)} episode directories")
 
         for i, episode_dir in enumerate(episode_dirs, start=1):
@@ -1152,21 +1180,20 @@ def main():
             if transcription_exists(media_file):
                 skip_count += 1
                 logger.info(f"SKIP - Transcription already exists")
-                # Even if transcription exists, try to generate AI summary if missing
-                ai_summarize_episode(transcript_file)
-                generate_episode_keywords(episode_dir)
-                generate_episode_html(episode_dir)
-                continue
-
-            # Transcribe the file
-            if transcribe_file(media_file):
-                success_count += 1
-                # Generate AI summary after successful transcription
-                ai_summarize_episode(transcript_file)
-                generate_episode_keywords(episode_dir)
-                generate_episode_html(episode_dir)
             else:
-                fail_count += 1
+                if transcribe_file(media_file):
+                    success_count += 1
+                    # Generate AI summary after successful transcription
+                    ai_summarize_episode(transcript_file)
+                    generate_episode_keywords(episode_dir)
+                    generate_episode_html(episode_dir)
+                else:
+                    fail_count += 1
+
+            # Even if transcription exists, try to generate AI summary if missing
+            ai_summarize_episode(transcript_file)
+            generate_episode_keywords(episode_dir)
+            generate_episode_html(episode_dir)
 
         # Summary
         logger.info("\n" + "=" * 70)

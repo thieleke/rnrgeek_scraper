@@ -78,7 +78,7 @@ def build_html(
     entries: Iterable[str],
     base_path: Path,
     *,
-    title: str = "Episode List",
+    title: str = "Rock and Roll Geek Show - Episode List",
     output_filename: str = "index.html",
 ) -> str:
     """Return the full HTML string."""
@@ -124,7 +124,7 @@ def build_html(
     # Convert entries to list if it's an iterator
     entries_list = list(entries) if not isinstance(entries, list) else entries
     body = ""
-    for name in entries_list:
+    for name in reversed(entries_list):  # Reverse to show latest episodes first
         # Try to compute relative path, fall back to absolute if not possible
         try:
             rel_base = base_path.relative_to(Path.cwd())
@@ -151,8 +151,10 @@ def main() -> None:
     )
     parser.add_argument(
         "episodes_dir",
+        nargs="?",  # Make it optional: 0 or 1 argument
         type=Path,
-        help="Path to the directory that contains episode sub‑directories",
+        default=Path("./episodes"),
+        help="Path to the directory that contains episode subdirectories (default: ./episodes)",
     )
     parser.add_argument(
         "-o",
@@ -183,7 +185,7 @@ def main() -> None:
         page_title = "Track‑By‑Track Review Episodes"
     else:
         default_output = "index.html"
-        page_title = "Episode List"
+        page_title = "Rock and Roll Geek Show - Episode List"
 
     output_file = args.output or default_output
 
