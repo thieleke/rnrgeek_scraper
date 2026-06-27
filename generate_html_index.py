@@ -114,10 +114,84 @@ def build_html(
   }}
   a {{ color: #0066cc; text-decoration: none; font-weight: 500; }}
   a:hover {{ text-decoration: none; color: #004494; }}
+
+  /* Search styles */
+  .search-container {{
+    text-align: center;
+    margin-bottom: 2rem;
+    position: relative;
+  }}
+  #search-input {{
+    width: 100%;
+    max-width: 500px;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    border: 2px solid #ccc;
+    border-radius: 8px;
+    outline: none;
+    transition: border-color 0.2s;
+  }}
+  #search-input:focus {{
+    border-color: #0066cc;
+  }}
+  #search-results {{
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 90%;
+    max-width: 500px;
+    max-height: 400px;
+    overflow-y: auto;
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+    z-index: 1000;
+    display: none;
+    margin-top: 4px;
+  }}
+  #search-results.active {{
+    display: block;
+  }}
+  .search-result-item {{
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid #eee;
+    cursor: pointer;
+  }}
+  .search-result-item:last-child {{
+    border-bottom: none;
+  }}
+  .search-result-item:hover {{
+    background: #e3f2fd;
+  }}
+  .search-result-title {{
+    font-weight: 500;
+    color: #0066cc;
+    font-size: 0.9rem;
+  }}
+  .search-result-snippet {{
+    color: #666;
+    font-size: 0.8rem;
+    margin-top: 4px;
+  }}
+  .search-no-results {{
+    padding: 1rem;
+    text-align: center;
+    color: #999;
+  }}
+  .search-highlight {{
+    background: #fff176;
+    font-weight: bold;
+  }}
 </style>
 </head>
 <body>
 <h1>{html.escape(title)}</h1>
+<div class="search-container">
+  <input type="text" id="search-input" placeholder="Search episodes..." autocomplete="off" />
+  <div id="search-results"></div>
+</div>
 <div class="grid">
 """
 
@@ -136,6 +210,93 @@ def build_html(
         body += f'  <a class="card" href="{href}">{html.escape(name)}</a>\n'
 
     footer = """</div>
+
+<script>
+(function() {{
+  var episodes = [];
+  var debounceTimer = null;
+  var searchInput = document.getElementById('search-input');
+  var resultsDiv = document.getElementById('search-results');
+  var MAX_RESULTS = 20;
+
+  // Load search index
+  fetch('episodes_search.json')
+    .then(function(r) {{ return r.json(); }})
+    .then(function(data) {{
+      episodes = data;
+    }})
+    .catch(function(err) {{
+      console.warn('Search index not available:', err);
+    }});
+
+  function highlightText(text, query) {{
+    if (!query) return text.substring(0, 80);
+    var idx = text.toLowerCase().indexOf(query.toLowerCase());
+    if (idx === -1) return text.substring(0, 80);
+    var start = Math.max(0, idx - 30);
+    var snippet = text.substring(start, start + 120);
+    var before = snippet.substring(0, idx - start);
+    var match = snippet.substring(idx - start, idx - start + query.length);
+    var after = snippet.substring(idx - start + query.length);
+    return (start > 0 ? '...' : '') + before + '<span class="search-highlight">' + match + '</span>' + after + (snippet.length >= 120 ? '...' : '');
+  }}
+
+  function performSearch(query) {{
+    if (!query || query.length < 2) {{
+      resultsDiv.classList.remove('active');
+      resultsDiv.innerHTML = '';
+      return;
+    }}
+    var q = query.toLowerCase();
+    var matches = [];
+    for (var i = 0; i < episodes.length; i++) {{
+      var ep = episodes[i];
+      if (ep.text.toLowerCase().indexOf(q) !== -1 || ep.id.toLowerCase().indexOf(q) !== -1) {{
+        matches.push(ep);
+        if (matches.length >= MAX_RESULTS) break;
+      }}
+    }}
+    if (matches.length === 0) {{
+      resultsDiv.innerHTML = '<div class="search-no-results">No episodes found</div>';
+      resultsDiv.classList.add('active');
+      return;
+    }}
+    var html = '';
+    for (var j = 0; j < matches.length; j++) {{
+      var m = matches[j];
+      var snippet = highlightText(m.text, query);
+      html += '<a class="search-result-item" href="' + m.href + '">';
+      html += '<div class="search-result-title">' + m.id + '</div>';
+      html += '<div class="search-result-snippet">' + snippet + '</div>';
+      html += '</a>';
+    }}
+    resultsDiv.innerHTML = html;
+    resultsDiv.classList.add('active');
+  }}
+
+  searchInput.addEventListener('input', function(e) {{
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(function() {{
+      performSearch(e.target.value.trim());
+    }}, 300);
+  }});
+
+  // Close results when clicking outside
+  document.addEventListener('click', function(e) {{
+    if (!e.target.closest('.search-container')) {{
+      resultsDiv.classList.remove('active');
+    }}
+  }});
+
+  // Close on Escape
+  document.addEventListener('keydown', function(e) {{
+    if (e.key === 'Escape') {{
+      resultsDiv.classList.remove('active');
+      searchInput.blur();
+    }}
+  }});
+}})();
+</script>
 </body>
 </html>"""
 

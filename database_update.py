@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""
+database_update.py
+
+Builds a SQLite FTS5 full-text search index from episode transcripts and
+exports the indexed data to a JSON file for client-side JavaScript search.
+
+Usage:
+    python database_update.py [episodes_dir] [-o output_dir]
+
+By default reads from ./episodes and writes episodes_search.json to ./public_html.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
+
+
+# Regex to strip SRT-style timestamp lines like [00:00:00.000 --> 00:00:17.720]
+_TIMESTAMP_RE = re.compile(r"^\s*\[\d{2}:\d{2}:\d{2}\.\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}\.\d{3}\]\s*")
+
+
+def strip_timestamps(text: str) -> str:
+    """Remove SRT-style timestamp markers from transcript text."""
+    lines = text.splitlines()
+    cleaned_lines = []
+    for line in lines:
+        stripped = _TIMESTAMP_RE.sub("", line)
+        if stripped.strip():
+            cleaned_lines.append(stripped.strip())
+    return " ".join(cleaned_lines)
+
+
+def read_text_files(episode_dir: Path) -> List[str]:
+    """Read all .txt files in an episode directory and return cleaned text parts."""
+    texts: List[str] = []
+    txt_files = sorted(f for f in episode_dir.iterdir() if f.suffix == ".txt" and f.is_file())
+    for txt_file in txt_files:
+        try:
+            raw = txt_file.read_text(encoding="utf-8", errors="replace")
+            cleaned = strip_timestamps(raw)
+            if cleaned.strip():
+                texts.append(cleaned.strip())
+        except Exception as e:
+            sys.stderr.write(f"Warning: Could not read {txt_file}: {e}\n")
+    return texts
+
+
+def read_keywords(episode_dir: Path) -> Optional[str]:
+    """Read keywords.json and return a space-separated string of keywords."""
+    keywords_path = episode_dir / "keywords.json"
+    if not keywords_path.is_file():
+        return None
+    try:
+        with keywords_path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return " ".join(str(k) for k in data)
+    except Exception as e:
+        sys.stderr.write(f"Warning: Could not read {keywords_path}: {e}\n")
+    return None
+
+
+def build_episode_text(episode_dir: Path) -> str:
+    """Combine all text sources for an episode into a single searchable string."""
+    parts: List[str] = []
+
+    # Keywords first (so they rank well for short queries)
+    keywords = read_keywords(episode_dir)
+    if keywords:
+        parts.append(keywords)
+
+    # All .txt files (transcripts + description.txt)
+    text_parts = read_text_files(episode_dir)
+    parts.extend(text_parts)
+
+    return " ".join(parts)
+
+
+def create_fts5_database(db_path: Path) -> sqlite3.Connection:
+    """Create (or recreate) the SQLite database with an FTS5 virtual table."""
+    # Remove existing database to start fresh
+    if db_path.exists():
+        db_path.unlink()
+
+    conn = sqlite3.connect(str(db_path))
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE VIRTUAL TABLE episodes_fts USING fts5(
+            episode_id,
+            text
+        )
+    """)
+    conn.commit()
+    return conn
+
+
+def insert_episode(conn: sqlite3.Connection, episode_id: str, text: str) -> None:
+    """Insert a single episode into the FTS5 table."""
+    conn.execute(
+        "INSERT INTO episodes_fts (episode_id, text) VALUES (?, ?)",
+        (episode_id, text)
+    )
+
+
+def export_to_json(conn: sqlite3.Connection, episodes_dir: Path, output_path: Path) -> int:
+    """
+    Export all episodes from the FTS5 database to a JSON file.
+    Returns the number of episodes exported.
+    """
+    cursor = conn.cursor()
+    cursor.execute("SELECT episode_id, text FROM episodes_fts ORDER BY episode_id DESC")
+
+    # Compute relative base path once
+    try:
+        rel_base = str(episodes_dir.relative_to(Path.cwd()))
+    except ValueError:
+        rel_base = str(episodes_dir)
+
+    episodes: List[Dict[str, str]] = []
+    for (episode_id, text) in cursor.fetchall():
+        href = os.path.join(rel_base, episode_id, "episode.html").replace("\\", "/")
+        # Truncate text for client-side JSON to keep file size reasonable
+        # 5000 chars is enough for keyword search and snippet display
+        truncated_text = (text or "")[:5000]
+        episodes.append({
+            "id": episode_id,
+            "href": href,
+            "text": truncated_text
+        })
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8") as f:
+        json.dump(episodes, f, ensure_ascii=True, indent=2)
+
+    return len(episodes)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Build FTS5 search index from episode transcripts and export to JSON."
+    )
+    parser.add_argument(
+        "episodes_dir",
+        nargs="?",
+        type=Path,
+        default=Path("./episodes"),
+        help="Path to the episodes directory (default: ./episodes)"
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=Path("./public_html/episodes_search.json"),
+        help="Output JSON file path (default: ./public_html/episodes_search.json)"
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=Path("./episodes_fts.db"),
+        help="SQLite database file path (default: ./episodes_fts.db)"
+    )
+    args = parser.parse_args()
+
+    episodes_dir = args.episodes_dir
+    if not episodes_dir.is_dir():
+        sys.stderr.write(f"Error: {episodes_dir} is not a directory.\n")
+        sys.exit(1)
+
+    # Discover episode directories
+    try:
+        episode_dirs = sorted(
+            name
+            for name in os.listdir(episodes_dir)
+            if not name.startswith(".") and (episodes_dir / name).is_dir()
+        )
+    except PermissionError:
+        sys.stderr.write(f"Permission denied while reading: {episodes_dir}\n")
+        sys.exit(1)
+
+    if not episode_dirs:
+        print("Warning: No episode directories found.")
+        return
+
+    print(f"Found {len(episode_dirs)} episode directories.")
+
+    # Create FTS5 database
+    print(f"Creating FTS5 database at {args.db}...")
+    conn = create_fts5_database(args.db)
+
+    # Insert episodes
+    print("Indexing episodes...")
+    for i, ep_name in enumerate(episode_dirs, 1):
+        ep_dir = episodes_dir / ep_name
+        text = build_episode_text(ep_dir)
+        if text.strip():
+            insert_episode(conn, ep_name, text)
+        if i % 50 == 0:
+            print(f"  Indexed {i}/{len(episode_dirs)} episodes...")
+
+    conn.commit()
+
+    # Export to JSON
+    print(f"Exporting search index to {args.output}...")
+    count = export_to_json(conn, episodes_dir, args.output)
+    print(f"Done. Exported {count} episodes to {args.output}")
+
+    conn.close()
+
+
+if __name__ == "__main__":
+    main()

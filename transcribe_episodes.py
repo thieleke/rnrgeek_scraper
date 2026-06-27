@@ -885,7 +885,7 @@ audio::-webkit-media-controls-pause-button{{
             return f"<p>{escape_html(markdown_text)}</p>"
 
     # Build the body content
-    body_content = f"""<button class="back-button" onclick="window.history.back()">
+    body_content = f"""<button class="back-button" onclick="if(window.history&&window.history.length>1){{window.history.back()}}else{{var p=location.pathname.split('/');p.length=Math.max(2,p.length-3);location.href=p.join('/')+'/'}}">
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
     <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
   </svg>

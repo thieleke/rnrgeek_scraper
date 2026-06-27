@@ -3,6 +3,10 @@ __pycache__/
 *.py[codz]
 *$py.class
 
+# Generated search database and index
+episodes_fts.db
+public_html/episodes_search.json
+
 # C extensions
 *.so
 
