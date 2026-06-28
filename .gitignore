@@ -218,3 +218,6 @@ output_podbean/
 episode_links.json
 output.log
 .idea
+public_html/index.html
+index.html
+.claude/settings.local.json
