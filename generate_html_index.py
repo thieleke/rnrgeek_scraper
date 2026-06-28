@@ -219,7 +219,7 @@ def build_html(
   var debounceTimer = null;
   var searchInput = document.getElementById('search-input');
   var resultsDiv = document.getElementById('search-results');
-  var MAX_RESULTS = 50;
+  var MAX_RESULTS = 200;
 
   // Load search index
   fetch('episodes_search.json')
