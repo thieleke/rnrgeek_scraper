@@ -26,6 +26,14 @@ from typing import Dict, List, Optional
 # Regex to strip SRT-style timestamp lines like [00:00:00.000 --> 00:00:17.720]
 _TIMESTAMP_RE = re.compile(r"^\s*\[\d{2}:\d{2}:\d{2}\.\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}\.\d{3}\]\s*")
 
+# Markdown markers to strip from the AI summary so snippets read cleanly
+# (#, *, `, _, >, and horizontal-rule / em-dash runs of 2+ dashes).
+_MARKDOWN_RE = re.compile(r"[#*`_>]+|-{2,}")
+
+# Max transcript characters exported per episode to the client-side JSON.
+# Curated keywords are always exported in full and are not subject to this cap.
+DEFAULT_MAX_TEXT_CHARS = 20000
+
 
 def strip_timestamps(text: str) -> str:
     """Remove SRT-style timestamp markers from transcript text."""
@@ -68,20 +76,35 @@ def read_keywords(episode_dir: Path) -> Optional[str]:
     return None
 
 
-def build_episode_text(episode_dir: Path) -> str:
-    """Combine all text sources for an episode into a single searchable string."""
-    parts: List[str] = []
+def read_summary(episode_dir: Path) -> str:
+    """Read ai_show_summary.md, a short high-signal AI description, if present.
 
-    # Keywords first (so they rank well for short queries)
-    keywords = read_keywords(episode_dir)
-    if keywords:
-        parts.append(keywords)
+    Returns markdown-stripped, whitespace-collapsed text (or "" on any error).
+    """
+    summary_path = episode_dir / "ai_show_summary.md"
+    if not summary_path.is_file():
+        return ""
+    try:
+        raw = summary_path.read_text(encoding="utf-8", errors="replace")
+    except Exception as e:
+        sys.stderr.write(f"Warning: Could not read {summary_path}: {e}\n")
+        return ""
+    return " ".join(_MARKDOWN_RE.sub(" ", raw).split())
 
+
+def build_episode_text(episode_dir: Path) -> tuple[str, str, str]:
+    """Return (keywords, summary, transcript_text) for an episode separately.
+
+    Keeping curated keywords and the short AI summary distinct from the
+    transcript lets the client weight them, and lets the JSON export include
+    them in full while capping only the (potentially huge) transcript.
+    """
+    keywords = read_keywords(episode_dir) or ""
+    summary = read_summary(episode_dir)
     # All .txt files (transcripts + description.txt)
-    text_parts = read_text_files(episode_dir)
-    parts.extend(text_parts)
+    text = " ".join(read_text_files(episode_dir))
 
-    return " ".join(parts)
+    return keywords, summary, text
 
 
 def create_fts5_database(db_path: Path) -> sqlite3.Connection:
@@ -95,6 +118,8 @@ def create_fts5_database(db_path: Path) -> sqlite3.Connection:
     cursor.execute("""
         CREATE VIRTUAL TABLE episodes_fts USING fts5(
             episode_id,
+            keywords,
+            summary,
             text
         )
     """)
@@ -102,21 +127,26 @@ def create_fts5_database(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def insert_episode(conn: sqlite3.Connection, episode_id: str, text: str) -> None:
+def insert_episode(conn: sqlite3.Connection, episode_id: str, keywords: str, summary: str, text: str) -> None:
     """Insert a single episode into the FTS5 table."""
     conn.execute(
-        "INSERT INTO episodes_fts (episode_id, text) VALUES (?, ?)",
-        (episode_id, text)
+        "INSERT INTO episodes_fts (episode_id, keywords, summary, text) VALUES (?, ?, ?, ?)",
+        (episode_id, keywords, summary, text)
     )
 
 
-def export_to_json(conn: sqlite3.Connection, episodes_dir: Path, output_path: Path) -> int:
+def export_to_json(
+    conn: sqlite3.Connection,
+    episodes_dir: Path,
+    output_path: Path,
+    max_text_chars: int = DEFAULT_MAX_TEXT_CHARS,
+) -> int:
     """
     Export all episodes from the FTS5 database to a JSON file.
     Returns the number of episodes exported.
     """
     cursor = conn.cursor()
-    cursor.execute("SELECT episode_id, text FROM episodes_fts ORDER BY episode_id DESC")
+    cursor.execute("SELECT episode_id, keywords, summary, text FROM episodes_fts ORDER BY episode_id DESC")
 
     # Compute relative base path once
     try:
@@ -125,20 +155,23 @@ def export_to_json(conn: sqlite3.Connection, episodes_dir: Path, output_path: Pa
         rel_base = str(episodes_dir)
 
     episodes: List[Dict[str, str]] = []
-    for (episode_id, text) in cursor.fetchall():
+    for (episode_id, keywords, summary, text) in cursor.fetchall():
         href = os.path.join(rel_base, episode_id, "episode.html").replace("\\", "/")
-        # Truncate text for client-side JSON to keep file size reasonable
-        # 5000 chars is enough for keyword search and snippet display
-        truncated_text = (text or "")[:5000]
+        # Keywords and the short AI summary are exported in full (tiny, high
+        # signal); only the transcript is capped. The summary leads so it stays
+        # within reach and yields clean snippets.
+        transcript = (text or "")[:max_text_chars]
+        combined_text = " ".join(p for p in (summary, transcript) if p)
         episodes.append({
             "id": episode_id,
             "href": href,
-            "text": truncated_text
+            "kw": keywords or "",
+            "text": combined_text
         })
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as f:
-        json.dump(episodes, f, ensure_ascii=True, indent=2)
+        json.dump(episodes, f, ensure_ascii=False, separators=(",", ":"))
 
     return len(episodes)
 
@@ -166,6 +199,12 @@ def main() -> None:
         type=Path,
         default=Path("./episodes_fts.db"),
         help="SQLite database file path (default: ./episodes_fts.db)"
+    )
+    parser.add_argument(
+        "--max-text-chars",
+        type=int,
+        default=DEFAULT_MAX_TEXT_CHARS,
+        help=f"Max transcript characters per episode in the JSON (default: {DEFAULT_MAX_TEXT_CHARS}; keywords are never truncated)"
     )
     args = parser.parse_args()
 
@@ -199,9 +238,9 @@ def main() -> None:
     print("Indexing episodes...")
     for i, ep_name in enumerate(episode_dirs, 1):
         ep_dir = episodes_dir / ep_name
-        text = build_episode_text(ep_dir)
-        if text.strip():
-            insert_episode(conn, ep_name, text)
+        keywords, summary, text = build_episode_text(ep_dir)
+        if keywords.strip() or summary.strip() or text.strip():
+            insert_episode(conn, ep_name, keywords, summary, text)
         if i % 50 == 0:
             print(f"  Indexed {i}/{len(episode_dirs)} episodes...")
 
@@ -209,7 +248,7 @@ def main() -> None:
 
     # Export to JSON
     print(f"Exporting search index to {args.output}...")
-    count = export_to_json(conn, episodes_dir, args.output)
+    count = export_to_json(conn, episodes_dir, args.output, args.max_text_chars)
     print(f"Done. Exported {count} episodes to {args.output}")
 
     conn.close()

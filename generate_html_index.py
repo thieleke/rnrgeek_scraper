@@ -155,6 +155,8 @@ def build_html(
     display: block;
   }}
   .search-result-item {{
+    display: block;
+    text-align: left;
     padding: 0.75rem 1rem;
     border-bottom: 1px solid #eee;
     cursor: pointer;
@@ -209,7 +211,7 @@ def build_html(
 
         body += f'  <a class="card" href="{href}">{html.escape(name)}</a>\n'
 
-    footer = """</div>
+    footer = f"""</div>
 
 <script>
 (function() {{
@@ -217,7 +219,7 @@ def build_html(
   var debounceTimer = null;
   var searchInput = document.getElementById('search-input');
   var resultsDiv = document.getElementById('search-results');
-  var MAX_RESULTS = 20;
+  var MAX_RESULTS = 50;
 
   // Load search index
   fetch('episodes_search.json')
@@ -229,16 +231,45 @@ def build_html(
       console.warn('Search index not available:', err);
     }});
 
+  function escapeHtml(s) {{
+    return String(s).replace(/[&<>"']/g, function(c) {{
+      return {{ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }}[c];
+    }});
+  }}
+
   function highlightText(text, query) {{
-    if (!query) return text.substring(0, 80);
+    if (!query) return escapeHtml(text.substring(0, 80));
     var idx = text.toLowerCase().indexOf(query.toLowerCase());
-    if (idx === -1) return text.substring(0, 80);
+    if (idx === -1) return escapeHtml(text.substring(0, 80));
     var start = Math.max(0, idx - 30);
     var snippet = text.substring(start, start + 120);
     var before = snippet.substring(0, idx - start);
     var match = snippet.substring(idx - start, idx - start + query.length);
     var after = snippet.substring(idx - start + query.length);
-    return (start > 0 ? '...' : '') + before + '<span class="search-highlight">' + match + '</span>' + after + (snippet.length >= 120 ? '...' : '');
+    return (start > 0 ? '...' : '') + escapeHtml(before) + '<span class="search-highlight">' + escapeHtml(match) + '</span>' + escapeHtml(after) + (snippet.length >= 120 ? '...' : '');
+  }}
+
+  // Weighted score so curated keyword / title matches outrank incidental
+  // transcript mentions. Returns 0 when the episode does not match at all.
+  function scoreEpisode(ep, q) {{
+    var score = 0;
+    if (ep.id && ep.id.toLowerCase().indexOf(q) !== -1) score += 100;
+    if (ep.kw && ep.kw.toLowerCase().indexOf(q) !== -1) score += 50;
+    if (ep.text && ep.text.toLowerCase().indexOf(q) !== -1) score += 10;
+    return score;
+  }}
+
+  // Prefer a transcript snippet; fall back to the matched keyword, then to the
+  // start of whatever text is available.
+  function buildSnippet(ep, query) {{
+    var q = query.toLowerCase();
+    if (ep.text && ep.text.toLowerCase().indexOf(q) !== -1) {{
+      return highlightText(ep.text, query);
+    }}
+    if (ep.kw && ep.kw.toLowerCase().indexOf(q) !== -1) {{
+      return 'Keywords: ' + highlightText(ep.kw, query);
+    }}
+    return escapeHtml((ep.text || ep.kw || '').substring(0, 80));
   }}
 
   function performSearch(query) {{
@@ -251,22 +282,28 @@ def build_html(
     var matches = [];
     for (var i = 0; i < episodes.length; i++) {{
       var ep = episodes[i];
-      if (ep.text.toLowerCase().indexOf(q) !== -1 || ep.id.toLowerCase().indexOf(q) !== -1) {{
-        matches.push(ep);
-        if (matches.length >= MAX_RESULTS) break;
-      }}
+      var score = scoreEpisode(ep, q);
+      if (score > 0) matches.push({{ ep: ep, score: score }});
     }}
+    // Highest score first; tie-break by id descending (newest episodes first).
+    matches.sort(function(a, b) {{
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.ep.id < b.ep.id) return 1;
+      if (a.ep.id > b.ep.id) return -1;
+      return 0;
+    }});
     if (matches.length === 0) {{
       resultsDiv.innerHTML = '<div class="search-no-results">No episodes found</div>';
       resultsDiv.classList.add('active');
       return;
     }}
     var html = '';
-    for (var j = 0; j < matches.length; j++) {{
-      var m = matches[j];
-      var snippet = highlightText(m.text, query);
-      html += '<a class="search-result-item" href="' + m.href + '">';
-      html += '<div class="search-result-title">' + m.id + '</div>';
+    var limit = Math.min(matches.length, MAX_RESULTS);
+    for (var j = 0; j < limit; j++) {{
+      var m = matches[j].ep;
+      var snippet = buildSnippet(m, query);
+      html += '<a class="search-result-item" href="' + escapeHtml(m.href) + '">';
+      html += '<div class="search-result-title">' + escapeHtml(m.id) + '</div>';
       html += '<div class="search-result-snippet">' + snippet + '</div>';
       html += '</a>';
     }}
@@ -342,10 +379,10 @@ def main() -> None:
         episode_dirs = filter_by_keyword(
             episode_dirs, episodes_dir, "track_by_track_review"
         )
-        default_output = "track_by_track.html"
+        default_output = "public_html/track_by_track.html"
         page_title = "Track‑By‑Track Review Episodes"
     else:
-        default_output = "index.html"
+        default_output = "public_html/index.html"
         page_title = "Rock and Roll Geek Show - Episode List"
 
     output_file = args.output or default_output
@@ -360,6 +397,9 @@ def main() -> None:
 
     # 4. Write the file
     try:
+        out_parent = Path(output_file).parent
+        if out_parent != Path("."):
+            out_parent.mkdir(parents=True, exist_ok=True)
         with open(output_file, "w", encoding="utf-8") as f:
             f.write(html_content)
     except OSError as exc:
