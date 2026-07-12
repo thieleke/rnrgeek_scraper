@@ -221,3 +221,8 @@ output.log
 public_html/index.html
 index.html
 .claude/settings.local.json
+
+# Local-only notes and generated logs
+README.md
+transcribe_output.log
+detect_errors.log

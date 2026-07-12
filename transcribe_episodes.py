@@ -13,9 +13,8 @@ Command format:
 {WHISPER_PATH}/whisper-cli.exe -m {MODELS_PATH}/ggml-medium-q8_0.bin -t 6 -otxt {INPUT_FILENAME} > {OUTPUT_FILENAME}
 """
 
+import argparse
 import json
-import logging
-import os
 import pathlib
 import re
 import subprocess
@@ -23,51 +22,37 @@ import sys
 import time
 import requests
 
-# Configure logging
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
+from common import detect_ai_transcription_stutter_error, get_logger, load_config
 
-formatter = logging.Formatter(
-    fmt='%(asctime)s - %(levelname)s - %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
-)
+logger = get_logger(__name__, 'transcribe_output.log')
 
-console_handler = logging.StreamHandler()
-console_handler.setLevel(logging.INFO)
-console_handler.setFormatter(formatter)
-logger.addHandler(console_handler)
+# Configuration - defaults may be overridden in config.toml
+_transcribe_cfg = load_config("transcribe")
+_llm_cfg = load_config("llm")
 
-file_handler = logging.FileHandler('transcribe_output.log', mode='a', encoding='utf-8')
-file_handler.setLevel(logging.INFO)
-file_handler.setFormatter(formatter)
-logger.addHandler(file_handler)
+OUTPUT_ROOT = pathlib.Path(_transcribe_cfg.get("episodes_dir", "./episodes"))
 
-logger.propagate = False
+# Windows example: "C:/whisper"; macOS/Linux example: "/usr/local/bin"
+WHISPER_PATH = pathlib.Path(_transcribe_cfg.get("whisper_path", "C:/dev/whisper.cpp/whisper-cli.exe"))
 
-# Configuration - UPDATE THESE PATHS FOR YOUR SYSTEM
-OUTPUT_ROOT = pathlib.Path("./episodes")  # TODO: Update this path
-
-# Windows example: pathlib.Path("C:/whisper")
-# macOS/Linux example: pathlib.Path("/usr/local/bin")
-WHISPER_PATH = pathlib.Path("C:/dev/whisper.cpp")  # TODO: Update this path
-
-# Windows example: pathlib.Path("C:/whisper/models")
-# macOS/Linux example: pathlib.Path("/usr/local/share/whisper/models")
-MODELS_PATH = pathlib.Path("C:/dev/whisper.cpp/models")  # TODO: Update this path
+# Windows example: "C:/whisper/models"; macOS/Linux example: "/usr/local/share/whisper/models"
+MODELS_PATH = pathlib.Path(_transcribe_cfg.get("models_path", "C:/dev/whisper.cpp/models"))
 
 WHISPER_EXECUTABLE = WHISPER_PATH / "whisper-cli.exe"
-MODEL_FILE = MODELS_PATH / "ggml-medium-q8_0.bin"  # TODO: Replace with actual model file
-THREADS = 6
+PARAKEET_EXECUTABLE = WHISPER_PATH / "parakeet-cli.exe"
+
+# MODEL_FILE = MODELS_PATH / _transcribe_cfg.get("model_file", "ggml-medium-q8_0.bin")
+MODEL_FILE = MODELS_PATH / _transcribe_cfg.get("model_file", "ggml-parakeet-tdt-0.6b-v3-f16.bin")
+THREADS = _transcribe_cfg.get("threads", 6)
 
 FFMPEG_EXECUTABLE = WHISPER_PATH / "ffmpeg.exe"
 
 # OpenAI-compatible API Configuration for AI Summarization
-# TODO: Update these settings for your LLM server
-OPENAI_API_URL = "http://10.0.0.1:1234/v1/chat/completions"  # TODO: Update with your LLM server URL or service
-OPENAI_API_KEY = ""  # Some servers require this, even if it's a placeholder
-OPENAI_MODEL = "gemma4-26b-q4-qat-mtp"  # Model name (often ignored by local servers)
-OPENAI_MAX_TOKENS = 65535 * 4  # Maximum tokens for the summary response
-OPENAI_TEMPERATURE = 0.5  # Temperature for response generation (0.0 = deterministic, 1.0 = creative)
+OPENAI_API_URL = _llm_cfg.get("api_url", "http://10.0.0.1:1234/v1/chat/completions")
+OPENAI_API_KEY = _llm_cfg.get("api_key", "")  # Some servers require this, even if it's a placeholder
+OPENAI_MODEL = _llm_cfg.get("model", "gemma4-26b-q4-qat-mtp")  # Model name (often ignored by local servers)
+OPENAI_MAX_TOKENS = _llm_cfg.get("max_tokens", 65535 * 4)  # Maximum tokens for the summary response
+OPENAI_TEMPERATURE = _llm_cfg.get("temperature", 0.5)  # Temperature for response generation (0.0 = deterministic, 1.0 = creative)
 
 # Audio/video file extensions to process
 MEDIA_EXTENSIONS = {".mp3", ".m4a", ".mp4", ".wav", ".ogg", ".flac", ".aac", ".webm", ".mov", ".avi", ".m4v"}
@@ -102,74 +87,6 @@ def transcription_exists(media_file: pathlib.Path) -> bool:
     """
     transcript_file = media_file.parent / (media_file.stem + '.txt')
     return transcript_file.exists() and transcript_file.stat().st_size > 0
-
-
-def detect_ai_transcription_stutter_error(transcript_file: pathlib.Path, max_duplicate_lines: int = 50) -> bool:
-    """
-    Detect AI transcription errors by checking for excessive duplicate lines.
-
-    The function parses lines with timestamp headers in the format:
-    [HH:MM:SS.mmm --> HH:MM:SS.mmm]   text content
-
-    It skips the first 32 characters (timestamp header) and counts duplicate
-    content lines. If more than max_duplicate_lines unique content strings
-    appear more than once, it flags the transcription as having errors.
-
-    Args:
-        transcript_file: Path to the transcription file
-        max_duplicate_lines: Maximum allowed duplicate lines before flagging an error (default: 30)
-
-    Returns:
-        True if excessive duplicates are found (error detected), False otherwise
-    """
-    if not transcript_file.exists():
-        logger.warning(f"File does not exist: {transcript_file}")
-        return False
-
-    try:
-        with open(transcript_file, 'r', encoding='utf-8') as f:
-            lines = f.readlines()
-
-        if not lines:
-            logger.debug(f"Empty file: {transcript_file.name}")
-            return False
-
-        # Count occurrences of each content line (skip timestamp header)
-        content_counts = {}
-
-        # Skip lines with music indicators, Unicode characters, dots, or common filler words
-        re_music = re.compile(r'music|yeah|all right|[^\x00-\x7F]', re.IGNORECASE)
-
-        for line in lines:
-            # Skip the timestamp header (first 32 characters)
-            # Format: [HH:MM:SS.mmm --> HH:MM:SS.mmm]
-            if re_music.search(line):
-                continue
-
-            if len(line) > 32:
-                content = line[32:].strip()
-            else:
-                content = line.strip()
-
-            if content:  # Only count non-empty lines
-                if content not in content_counts:
-                    content_counts[content] = 1
-                else:
-                    content_counts[content] += 1
-                    if content_counts[content] > max_duplicate_lines:
-                        logger.warning(
-                            f"STUTTER ERROR DETECTED - {transcript_file.name}: "
-                            f"*** {content} *** duplicate content lines found (threshold: {max_duplicate_lines}, count = {content_counts[content]})"
-                        )
-                        return True
-    except KeyboardInterrupt:
-        logger.warning(f"Interrupted by user while processing {transcript_file}")
-        raise
-    except Exception as exc:
-        logger.error(f"Error reading {transcript_file}: {exc}")
-        return False
-
-    return False
 
 
 def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_API_URL) -> bool:
@@ -243,7 +160,7 @@ def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_AP
             "temperature": OPENAI_TEMPERATURE
         }
 
-        logger.info(f"Sending request to LLM API at {OPENAI_API_URL}")
+        logger.info(f"Sending request to LLM API at {api_url}")
 
         # Make the API request
         response = requests.post(
@@ -350,8 +267,9 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
             return False
 
     # Build the command
+    text_to_speech_exe = PARAKEET_EXECUTABLE if "parakeet" in str(MODEL_FILE).lower() else WHISPER_EXECUTABLE
     cmd = [
-        str(WHISPER_EXECUTABLE),
+        str(text_to_speech_exe),
         "-m", str(MODEL_FILE),
         "-t", str(THREADS),
         str(media_file)
@@ -369,22 +287,12 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
             )
         
         if result.returncode == 0:
-            # Detect AI transcription errors by looking for duplicate lines
-            with open(output_file, 'r', encoding='utf-8') as f:
-                lines = f.readlines()
-                d = {}
-                for line in lines:
-                    content = line[32:].strip()
-                    if content not in d:
-                        d[content] = 1
-                    else:
-                        d[content] += 1
-
-                # Detect transcription stutter error: more than 75 duplicate lines
-                if detect_ai_transcription_stutter_error(output_file, max_duplicate_lines=75):
-                    logger.error(f"FAILED - Detected excessive duplicate lines in transcription for {media_file.name}")
-                    #output_file.unlink()  # Remove faulty transcription
-                    #return False
+            # Flag (but keep) transcripts that look like whisper stutter loops;
+            # detect_transcript_errors.py can be used to find them again later.
+            if detect_ai_transcription_stutter_error(output_file, max_duplicate_lines=75, logger=logger):
+                logger.error(f"FAILED - Detected excessive duplicate lines in transcription for {media_file.name}")
+                #output_file.unlink()  # Remove faulty transcription
+                #return False
 
             logger.info(f"SUCCESS - Transcription saved to: {output_file.name}")
             return True
@@ -416,6 +324,31 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
     finally:
         if temp_wav_file and temp_wav_file.exists():
             temp_wav_file.unlink()
+
+
+# Markdown code fence (```json ... ```) that local models often wrap JSON in
+_CODE_FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*(.*?)\s*```$", re.DOTALL)
+
+
+def parse_keywords_response(raw: str) -> list[str] | None:
+    """
+    Parse an LLM keyword response into a list of strings.
+
+    Local models often wrap the JSON array in a markdown code fence or return
+    something that is not JSON at all; strip a fence if present and return
+    None for anything that does not parse to a JSON array.
+    """
+    text = raw.strip()
+    fence = _CODE_FENCE_RE.match(text)
+    if fence:
+        text = fence.group(1).strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, list):
+        return None
+    return [str(k) for k in data]
 
 
 def generate_episode_keywords(episode_dir: pathlib.Path, api_url: str = OPENAI_API_URL, api_key: str = "", model: str = "local-model") -> bool:
@@ -530,11 +463,18 @@ Show Summary:
             logger.error(f"Unexpected API response format: {response_data}")
             return False
 
-        # Write the summary to file
-        with open(keywords_file, 'w', encoding='utf-8') as f:
-            f.write(keywords)
+        # Validate before writing: a malformed keywords.json would silently
+        # drop the episode from keyword filtering downstream. Not writing the
+        # file means the next run retries.
+        keyword_list = parse_keywords_response(keywords)
+        if keyword_list is None:
+            logger.error(f"FAILED - LLM keyword response for {episode_dir.name} is not a JSON array; not writing {keywords_file.name}")
+            return False
 
-        logger.info(f"SUCCESS - Keywords saved: {len(keywords)} bytes to {keywords_file.name}")
+        with open(keywords_file, 'w', encoding='utf-8') as f:
+            json.dump(keyword_list, f, ensure_ascii=False, indent=2)
+
+        logger.info(f"SUCCESS - Keywords saved: {len(keyword_list)} keywords to {keywords_file.name}")
         return True
 
     except KeyboardInterrupt:
@@ -910,8 +850,9 @@ audio::-webkit-media-controls-pause-button{{
 """
 
     if description:
+        description_html = escape_html(description).replace('\n', '<br>\n')
         body_content += f"\n<h2>Description</h2>\n"
-        body_content += f"<blockquote>\n{description}\n</blockquote>\n"
+        body_content += f"<blockquote>\n{description_html}\n</blockquote>\n"
 
     if summary:
         body_content += markdown_to_html_pandoc(summary)
@@ -1119,6 +1060,19 @@ def main():
     """
     Main function to iterate over all episode directories and transcribe media files.
     """
+    parser = argparse.ArgumentParser(
+        description="Transcribe episode media files and generate AI summaries, keywords, and HTML pages."
+    )
+    parser.add_argument(
+        "episodes_dir",
+        nargs="?",
+        type=pathlib.Path,
+        default=OUTPUT_ROOT,
+        help=f"Path to the episodes directory (default: {OUTPUT_ROOT})"
+    )
+    args = parser.parse_args()
+    episodes_root = args.episodes_dir
+
     # Initialize variables to avoid reference before assignment in KeyboardInterrupt
     i = 0
     episode_dirs = []
@@ -1133,8 +1087,8 @@ def main():
         logger.info("=" * 70)
 
         # Verify paths exist
-        if not OUTPUT_ROOT.exists():
-            logger.error(f"Episode directory does not exist: {OUTPUT_ROOT}")
+        if not episodes_root.exists():
+            logger.error(f"Episode directory does not exist: {episodes_root}")
             sys.exit(1)
 
         if not WHISPER_EXECUTABLE.exists():
@@ -1150,11 +1104,11 @@ def main():
         logger.info(f"Whisper executable: {WHISPER_EXECUTABLE}")
         logger.info(f"Model file: {MODEL_FILE}")
         logger.info(f"Threads: {THREADS}")
-        logger.info(f"Episode directory: {OUTPUT_ROOT}")
+        logger.info(f"Episode directory: {episodes_root}")
         logger.info("=" * 70)
 
         # Get all episode directories
-        episode_dirs = [d for d in OUTPUT_ROOT.iterdir() if d.is_dir()]
+        episode_dirs = [d for d in episodes_root.iterdir() if d.is_dir()]
         episode_dirs.sort(reverse=True)
         logger.info(f"Found {len(episode_dirs)} episode directories")
 
@@ -1180,17 +1134,13 @@ def main():
             if transcription_exists(media_file):
                 skip_count += 1
                 logger.info(f"SKIP - Transcription already exists")
+            elif transcribe_file(media_file):
+                success_count += 1
             else:
-                if transcribe_file(media_file):
-                    success_count += 1
-                    # Generate AI summary after successful transcription
-                    ai_summarize_episode(transcript_file)
-                    generate_episode_keywords(episode_dir)
-                    generate_episode_html(episode_dir)
-                else:
-                    fail_count += 1
+                fail_count += 1
 
-            # Even if transcription exists, try to generate AI summary if missing
+            # Generate derived artifacts; the summary and keyword steps skip
+            # themselves when their output already exists.
             ai_summarize_episode(transcript_file)
             generate_episode_keywords(episode_dir)
             generate_episode_html(episode_dir)

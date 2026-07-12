@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-generate_html.py
-----------------
+generate_episodes_html.py
+-------------------------
 Standalone script to generate pretty HTML files for all episodes.
 
 This script calls the generate_all_html() function from transcribe_episodes.py
@@ -9,7 +9,7 @@ to process all episodes and create episode.html files based on their metadata,
 descriptions, and AI summaries.
 
 Usage:
-    python generate_html.py
+    python generate_episodes_html.py
 
 The script will:
 - Read metadata.json for episode name and date

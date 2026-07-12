@@ -51,7 +51,6 @@ Configuration:
 
 import html
 import json
-import logging
 import os
 import pathlib
 import random
@@ -64,38 +63,17 @@ from urllib.parse import urlparse
 import requests
 from bs4 import BeautifulSoup
 
-# Configure logging to both console and file
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
+from common import get_logger, load_config
 
-# Create formatter
-formatter = logging.Formatter(
-    fmt='%(asctime)s - %(levelname)s - %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
-)
+logger = get_logger(__name__, 'output.log')
 
-# Console handler
-console_handler = logging.StreamHandler()
-console_handler.setLevel(logging.INFO)
-console_handler.setFormatter(formatter)
-logger.addHandler(console_handler)
+# Podcast page download configuration - defaults may be overridden in config.toml
+_download_cfg = load_config("download")
 
-# File handler
-file_handler = logging.FileHandler('output.log', mode='a', encoding='utf-8')
-file_handler.setLevel(logging.INFO)
-file_handler.setFormatter(formatter)
-logger.addHandler(file_handler)
-
-# Prevent propagation to root logger (avoid duplicate messages)
-logger.propagate = False
-
-# Podcast page download configuration
-BASE_URL = "https://www.americanheartbreak.com/rnrgeekwp/feed/"
-#BASE_URL = "https://www.podbean.com/podcast-detail/7sk5c-20d9d/The-Rock-and-Roll-Geek-Show-Podcast?page="
-#BASE_URL = "https://www.podbean.com/podcast-detail/nmr9z-42c7f/The-Rock-and-Roll-Geek-Show-Podcast?page="
-NUM_PAGES = 10  # TODO: set this to the actual number of pages (accurate as of November 2025)
-#NUM_PAGES = 270  # TODO: set this to the actual number of pages (accurate as of November 2025)
-PAGE_DELAY_IN_SEC = 1  # delay between downloading podcast list pages
+# Podbean example: "https://www.podbean.com/podcast-detail/7sk5c-20d9d/The-Rock-and-Roll-Geek-Show-Podcast?page="
+BASE_URL = _download_cfg.get("base_url", "https://www.americanheartbreak.com/rnrgeekwp/feed/")
+NUM_PAGES = _download_cfg.get("num_pages", 10)  # number of Podbean list pages to download
+PAGE_DELAY_IN_SEC = _download_cfg.get("page_delay_sec", 1)  # delay between downloading podcast list pages
 
 # When BASE_URL points at this host the Podbean HTML-scraping workflow is used;
 # any other host is treated as an RSS feed and parsed directly.
@@ -103,7 +81,7 @@ PODBEAN_HOST = "www.podbean.com"
 
 # Maximum number of RSS <item>s to parse per run (feeds may contain hundreds).
 # Items are processed newest-first, so this keeps the most recent episodes.
-MAX_RSS_EPISODES = 10
+MAX_RSS_EPISODES = _download_cfg.get("max_rss_episodes", 10)
 
 # XML namespace for the WordPress feed's full-body <content:encoded> element.
 CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}"
@@ -115,7 +93,7 @@ FILE_TEMPLATE = "page{num:03}.html"   # e.g. page001.html, page002.html
 # Episode download configuration
 INPUT_JSON   = pathlib.Path("episode_links.json")  # list of page URLs
 OUTPUT_ROOT  = pathlib.Path("episodes")            # top-level folder
-DELAY_IN_SEC = 0.5                                 # pause between episode downloads
+DELAY_IN_SEC = _download_cfg.get("episode_delay_sec", 0.5)  # pause between episode downloads
 HTTP_TIMEOUT = 30                                  # timeout for HTTP requests in seconds
 
 # User-Agent pool - randomize to avoid detection
@@ -316,7 +294,7 @@ def episode_already_exists(episode_dir: pathlib.Path) -> bool:
     try:
         with open(metadata_file, encoding="utf-8") as f:
             json.load(f)
-    except:
+    except (OSError, json.JSONDecodeError):
         logger.exception(f"Invalid JSON in {metadata_file}")
         return False
 
@@ -339,17 +317,31 @@ def episode_already_exists(episode_dir: pathlib.Path) -> bool:
 def download_file(url: str, destination: pathlib.Path) -> None:
     """
     Stream-download *url* and write it to *destination*.
-    Raises RuntimeError on network problems.
+
+    The data is written to a temporary "<name>.part" file that is renamed to
+    *destination* only after the download completes (and matches the server's
+    Content-Length, when provided). This way an interrupted download never
+    leaves a truncated media file that episode_already_exists() would treat
+    as a finished episode.
+
+    Raises RuntimeError on network problems or an incomplete download.
     """
     headers = {"User-Agent": get_random_user_agent()}
+    temp_destination = destination.with_name(destination.name + ".part")
     try:
         with requests.get(url, headers=headers, stream=True, timeout=HTTP_TIMEOUT) as resp:
             resp.raise_for_status()
-            with open(destination, "wb") as outf:
+            expected_size = int(resp.headers.get("Content-Length") or 0)
+            with open(temp_destination, "wb") as outf:
                 for chunk in resp.iter_content(chunk_size=8192):
                     if chunk:
                         outf.write(chunk)
+        actual_size = temp_destination.stat().st_size
+        if expected_size and actual_size != expected_size:
+            raise RuntimeError(f"Incomplete download: got {actual_size} of {expected_size} bytes")
+        temp_destination.replace(destination)
     except Exception as exc:
+        temp_destination.unlink(missing_ok=True)
         raise RuntimeError(f"Could not download {url}: {exc}") from exc
 
 
@@ -731,8 +723,6 @@ def main() -> None:
 
     # Build the list of URLs to process using the correct canonical URLs from the map
     urls_to_process = [url_map[id] for id in ids_to_process]
-
-    print(urls_to_process)
 
     original_url_count = len(url_map)
     removed_count = original_url_count - len(urls_to_process)

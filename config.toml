@@ -1,0 +1,30 @@
+# Configuration overrides for the RnRGeek pipeline scripts.
+# Every key is optional; scripts fall back to built-in defaults (the values
+# shown here) when a key or this whole file is missing.
+
+[download]
+# Podbean host triggers the HTML-scraping workflow; any other host is parsed as RSS.
+base_url = "https://www.americanheartbreak.com/rnrgeekwp/feed/"
+# Number of Podbean list pages to fetch (Podbean mode only).
+num_pages = 10
+# Max RSS <item>s processed per run, newest first (RSS mode only). <= 0 means no limit.
+max_rss_episodes = 10
+# Seconds between list-page downloads / between episode downloads.
+page_delay_sec = 1.0
+episode_delay_sec = 0.5
+
+[transcribe]
+episodes_dir = "./episodes"
+whisper_path = "C:/dev/whisper.cpp"
+models_path = "C:/dev/whisper.cpp/models"
+model_file = "ggml-medium-q8_0.bin"
+#model_file = "ggml-large-v3.bin"
+threads = 6
+
+[llm]
+# OpenAI-compatible API used for AI summaries and keyword extraction.
+api_url = "http://10.0.0.1:1234/v1/chat/completions"
+api_key = ""
+model = "gemma4-26b-q4-qat-mtp"
+max_tokens = 262140
+temperature = 0.5

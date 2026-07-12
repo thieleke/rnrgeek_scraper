@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-generate_index.py
+generate_html_index.py
 
 Creates an HTML index of episode directories.  By default the script
 produces `index.html`.  If the optional flag ``--track_by_track`` is
@@ -154,17 +154,26 @@ def build_html(
   #search-results.active {{
     display: block;
   }}
+  .search-result-row {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid #eee;
+  }}
+  .search-result-row:last-child {{
+    border-bottom: none;
+  }}
   .search-result-item {{
     display: block;
     text-align: left;
-    padding: 0.75rem 1rem;
-    border-bottom: 1px solid #eee;
+    text-decoration: none;
+    color: inherit;
+    flex: 1;
+    min-width: 0;
     cursor: pointer;
   }}
-  .search-result-item:last-child {{
-    border-bottom: none;
-  }}
-  .search-result-item:hover {{
+  .search-result-row:hover {{
     background: #e3f2fd;
   }}
   .search-result-title {{
@@ -185,6 +194,26 @@ def build_html(
   .search-highlight {{
     background: #fff176;
     font-weight: bold;
+  }}
+  .search-copy-link {{
+    display: inline-block;
+    margin-left: 8px;
+    vertical-align: middle;
+    cursor: pointer;
+    color: #999;
+    font-size: 0.75rem;
+    text-decoration: none;
+    border: none;
+    background: none;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }}
+  .search-copy-link:hover {{
+    color: #0066cc;
+    background: #e3f2fd;
+  }}
+  .search-copy-link.copied {{
+    color: #4caf50;
   }}
 </style>
 </head>
@@ -209,7 +238,7 @@ def build_html(
             # base_path is not relative to cwd, use absolute path or just the name
             href = os.path.join(base_path, name, "episode.html").replace("\\", "/")
 
-        body += f'  <a class="card" href="{href}">{html.escape(name)}</a>\n'
+        body += f'  <a class="card" href="{html.escape(href)}">{html.escape(name)}</a>\n'
 
     footer = f"""</div>
 
@@ -222,13 +251,16 @@ def build_html(
   var MAX_RESULTS = 200;
 
   // Load search index
+  var indexReady = false;
   fetch('episodes_search.json')
     .then(function(r) {{ return r.json(); }})
     .then(function(data) {{
       episodes = data;
+      indexReady = true;
     }})
     .catch(function(err) {{
       console.warn('Search index not available:', err);
+      indexReady = true;
     }});
 
   function escapeHtml(s) {{
@@ -272,6 +304,22 @@ def build_html(
     return escapeHtml((ep.text || ep.kw || '').substring(0, 80));
   }}
 
+  function copyEpisodeLink(btn) {{
+    var link = btn.getAttribute('data-link');
+    var copySvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    var checkSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+    if (navigator.clipboard) {{
+      navigator.clipboard.writeText(link).then(function() {{
+        btn.innerHTML = checkSvg;
+        btn.classList.add('copied');
+        setTimeout(function() {{
+          btn.innerHTML = copySvg;
+          btn.classList.remove('copied');
+        }}, 1500);
+      }});
+    }}
+  }}
+
   function performSearch(query) {{
     if (!query || query.length < 2) {{
       resultsDiv.classList.remove('active');
@@ -299,13 +347,19 @@ def build_html(
     }}
     var html = '';
     var limit = Math.min(matches.length, MAX_RESULTS);
+    var encodedQuery = encodeURIComponent(query);
     for (var j = 0; j < limit; j++) {{
       var m = matches[j].ep;
       var snippet = buildSnippet(m, query);
-      html += '<a class="search-result-item" href="' + escapeHtml(m.href) + '">';
+      html += '<div class="search-result-row">';
+      html += '<a class="search-result-item" href="' + escapeHtml(m.href) + '" target="_blank" rel="noopener">';
       html += '<div class="search-result-title">' + escapeHtml(m.id) + '</div>';
       html += '<div class="search-result-snippet">' + snippet + '</div>';
       html += '</a>';
+      html += '<button class="search-copy-link" data-link="' + new URL(m.href, location.href).href + '" title="Copy episode link" onclick="copyEpisodeLink(this)">';
+      html += '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+      html += '</button>';
+      html += '</div>';
     }}
     resultsDiv.innerHTML = html;
     resultsDiv.classList.add('active');
@@ -332,6 +386,26 @@ def build_html(
       searchInput.blur();
     }}
   }});
+
+  // Handle URL fragment: prefill search and run query
+  // Security: max 32 characters, alphanumeric and common punctuation only
+  var MAX_QUERY_LENGTH = 32;
+  var fragment = window.location.hash.replace(/^#/, '');
+  if (fragment && fragment.length <= MAX_QUERY_LENGTH && /^[a-zA-Z0-9\\s\\-_.,!?'"()]+$/.test(fragment)) {{
+    searchInput.value = fragment;
+    // Wait for search index to load before running query
+    function trySearch() {{
+      if (indexReady) {{
+        performSearch(fragment.trim());
+      }} else {{
+        setTimeout(trySearch, 50);
+      }}
+    }}
+    trySearch();
+  }}
+
+  // Expose copyEpisodeLink globally for inline onclick handlers
+  window.copyEpisodeLink = copyEpisodeLink;
 }})();
 </script>
 </body>
