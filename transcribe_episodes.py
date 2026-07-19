@@ -22,6 +22,8 @@ import sys
 import time
 import requests
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 from common import detect_ai_transcription_stutter_error, get_logger, load_config
 
 logger = get_logger(__name__, 'transcribe_output.log')
@@ -670,7 +672,6 @@ code{{
   margin: 1.5rem 0;
   padding: 1.25rem;
   background: var(--code-bg);
-  border-left: 4px solid var(--accent);
   border-radius: 4px;
 }}
 .audio-player-label{{
@@ -702,11 +703,11 @@ audio::-webkit-media-controls-pause-button{{
   border-radius: 50%;
 }}
 
-/* ------------- Transcript Section ------------- */
-.transcript-section{{
+/* ------------- Collapsible Sections (Description) ------------- */
+.collapsible-section{{
   margin: 2rem 0;
 }}
-.transcript-toggle{{
+.collapsible-toggle{{
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -720,20 +721,20 @@ audio::-webkit-media-controls-pause-button{{
   transition: all 0.3s ease;
   user-select: none;
 }}
-.transcript-toggle:hover{{
+.collapsible-toggle:hover{{
   background: #E8E8E8;
 }}
-.transcript-toggle svg{{
+.collapsible-toggle svg{{
   width: 1.25rem;
   height: 1.25rem;
   fill: var(--accent);
   transition: transform 0.3s ease;
   flex-shrink: 0;
 }}
-.transcript-toggle.active svg{{
+.collapsible-toggle.active svg{{
   transform: rotate(90deg);
 }}
-.transcript-content{{
+.collapsible-content{{
   max-height: 0;
   overflow: hidden;
   transition: max-height 0.3s ease;
@@ -742,10 +743,36 @@ audio::-webkit-media-controls-pause-button{{
   border-top: none;
   border-radius: 0 0 4px 4px;
 }}
-.transcript-content.active{{
+.collapsible-content.active{{
   max-height: 600px;
   overflow-y: auto;
   padding: 1rem;
+}}
+.collapsible-content blockquote{{
+  margin: 0;
+  border-left: none;
+}}
+.collapsible-content pre{{
+  margin: 0;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-family: 'Courier New', monospace;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: var(--text);
+}}
+
+/* ------------- Transcript Section ------------- */
+.transcript-section{{
+  margin: 2rem 0;
+}}
+.transcript-content{{
+  max-height: 600px;
+  overflow-y: auto;
+  padding: 1rem;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
 }}
 .transcript-content pre{{
   margin: 0;
@@ -851,8 +878,21 @@ audio::-webkit-media-controls-pause-button{{
 
     if description:
         description_html = escape_html(description).replace('\n', '<br>\n')
-        body_content += f"\n<h2>Description</h2>\n"
-        body_content += f"<blockquote>\n{description_html}\n</blockquote>\n"
+        body_content += f"""
+<div class="collapsible-section">
+  <h2>Description</h2>
+  <div class="collapsible-toggle active" onclick="toggleSection(this)">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+      <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
+    </svg>
+  </div>
+  <div class="collapsible-content active">
+    <blockquote>
+{description_html}
+    </blockquote>
+  </div>
+</div>
+"""
 
     if summary:
         body_content += markdown_to_html_pandoc(summary)
@@ -878,31 +918,20 @@ audio::-webkit-media-controls-pause-button{{
         body_content += f"""
 <div class="transcript-section">
   <h2>Transcript</h2>
-  <div class="transcript-toggle active" onclick="toggleTranscript()">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-      <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
-    </svg>
-    Hide Transcript
-  </div>
-  <div class="transcript-content active" id="transcriptContent">
+  <div class="transcript-content">
     <pre>{escape_html(transcript_content)}</pre>
     <pre>{escape_html(keywords)}</pre>
   </div>
 </div>
+"""
+
+    body_content += """
 <script>
-function toggleTranscript() {{
-  const toggle = document.querySelector('.transcript-toggle');
-  const content = document.getElementById('transcriptContent');
+function toggleSection(toggle) {
+  const content = toggle.nextElementSibling;
   toggle.classList.toggle('active');
   content.classList.toggle('active');
-
-  // Update button text
-  if (content.classList.contains('active')) {{
-    toggle.innerHTML = toggle.innerHTML.replace('Show', 'Hide');
-  }} else {{
-    toggle.innerHTML = toggle.innerHTML.replace('Hide', 'Show');
-  }}
-}}
+}
 </script>
 """
 
@@ -920,12 +949,16 @@ function toggleTranscript() {{
     return True
 
 
-def generate_all_html(root_dir: pathlib.Path = OUTPUT_ROOT) -> None:
+def generate_all_html(root_dir: pathlib.Path = OUTPUT_ROOT, max_workers: int = 16) -> None:
     """
     Generate HTML files for all episodes in the root directory.
 
+    Episodes are independent and HTML generation is pure local file I/O,
+    so the work is spread across a thread pool.
+
     Args:
         root_dir: Root directory containing episode folders
+        max_workers: Number of worker threads
     """
     logger.info("=" * 70)
     logger.info("Generating HTML files for all episodes")
@@ -948,31 +981,30 @@ def generate_all_html(root_dir: pathlib.Path = OUTPUT_ROOT) -> None:
     logger.info(f"Found {len(episode_dirs)} episode directories")
 
     success_count = 0
-    skip_count = 0
     fail_count = 0
-    i = 0  # Initialize to avoid reference before assignment in KeyboardInterrupt
+    done_count = 0
 
-    try:
-        for i, episode_dir in enumerate(episode_dirs, start=1):
-            logger.info(f"\n{'='*70}")
-            logger.info(f"Processing episode {i}/{len(episode_dirs)}: {episode_dir.name}")
-            logger.info(f"{'='*70}")
-
-            # Check if HTML already exists
-            #html_file = episode_dir / "episode.html"
-            #if html_file.exists() and html_file.stat().st_size > 0:
-            #    logger.info(f"SKIP - HTML already exists")
-            #    skip_count += 1
-            #    continue
-
-            # Generate HTML
-            if generate_episode_html(episode_dir):
-                success_count += 1
-            else:
-                fail_count += 1
-    except KeyboardInterrupt:
-        logger.warning("\nInterrupted by user during HTML generation")
-        logger.info(f"Processed {i}/{len(episode_dirs)} episodes before interruption")
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {executor.submit(generate_episode_html, d): d for d in episode_dirs}
+        try:
+            for future in as_completed(futures):
+                episode_dir = futures[future]
+                try:
+                    ok = future.result()
+                except Exception as exc:
+                    logger.exception(f"ERROR - HTML generation failed for {episode_dir.name}: {exc}")
+                    ok = False
+                if ok:
+                    success_count += 1
+                else:
+                    fail_count += 1
+                done_count += 1
+                if done_count % 100 == 0:
+                    logger.info(f"HTML progress: {done_count}/{len(episode_dirs)}")
+        except KeyboardInterrupt:
+            logger.warning("\nInterrupted by user during HTML generation")
+            logger.info(f"Processed {done_count}/{len(episode_dirs)} episodes before interruption")
+            executor.shutdown(wait=False, cancel_futures=True)
 
     # Summary
     logger.info("\n" + "=" * 70)
@@ -980,7 +1012,6 @@ def generate_all_html(root_dir: pathlib.Path = OUTPUT_ROOT) -> None:
     logger.info("=" * 70)
     logger.info(f"Total episodes: {len(episode_dirs)}")
     logger.info(f"Successfully generated: {success_count}")
-    logger.info(f"Already existed (skipped): {skip_count}")
     logger.info(f"Failed: {fail_count}")
     logger.info("=" * 70)
 
@@ -1143,7 +1174,10 @@ def main():
             # themselves when their output already exists.
             ai_summarize_episode(transcript_file)
             generate_episode_keywords(episode_dir)
-            generate_episode_html(episode_dir)
+
+        # HTML generation is fast, independent per episode, and pure file
+        # I/O, so it runs as a single parallel pass after transcription.
+        generate_all_html(episodes_root)
 
         # Summary
         logger.info("\n" + "=" * 70)
