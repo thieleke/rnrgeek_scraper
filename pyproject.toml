@@ -4,9 +4,9 @@ version = "0.1.0"
 description = "Download, transcribe, and index Rock and Roll Geek Show episodes"
 requires-python = ">=3.12"
 dependencies = [
-    "beautifulsoup4",
-    "lxml",
-    "requests",
+    "beautifulsoup4 ~=4.14.2",
+    "lxml ~=6.0.2",
+    "requests ~=2.32.5",
 ]
 
 [dependency-groups]

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 2
 requires-python = ">=3.12"
 
 [[package]]
@@ -263,9 +263,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "beautifulsoup4" },
-    { name = "lxml" },
-    { name = "requests" },
+    { name = "beautifulsoup4", specifier = "~=4.14.2" },
+    { name = "lxml", specifier = "~=6.0.2" },
+    { name = "requests", specifier = "~=2.32.5" },
 ]
 
 [package.metadata.requires-dev]

@@ -415,7 +415,6 @@ Description:
 
 Show Summary:
 {summary}"""
-
     # Prepare API request
     headers = {
         "Content-Type": "application/json",
@@ -439,6 +438,16 @@ Show Summary:
         ],
         "max_tokens": 65535,
         "temperature": 0.3
+    }
+
+    payload = {
+        "model": OPENAI_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": context}
+        ],
+        "max_tokens": OPENAI_MAX_TOKENS,
+        "temperature": OPENAI_TEMPERATURE
     }
 
     logger.info(f"Generating JSON keyword list to {keywords_file.name}")
@@ -1077,7 +1086,7 @@ def generate_all_keywords(root_dir: pathlib.Path = OUTPUT_ROOT, api_url: str = O
         logger.info(f"Processed {i}/{len(episode_dirs)} episodes before interruption")
 
     # Summary
-    logger.info("\n" + "=" * 70)
+    logger.info("=" * 70)
     logger.info("Keyword generation complete")
     logger.info("=" * 70)
     logger.info(f"Total episodes: {len(episode_dirs)}")
