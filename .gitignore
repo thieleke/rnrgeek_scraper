@@ -226,3 +226,4 @@ index.html
 README.md
 transcribe_output.log
 detect_errors.log
+.claude/settings.json

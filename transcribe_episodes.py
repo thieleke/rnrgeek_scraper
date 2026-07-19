@@ -1016,7 +1016,7 @@ def generate_all_html(root_dir: pathlib.Path = OUTPUT_ROOT, max_workers: int = 1
             executor.shutdown(wait=False, cancel_futures=True)
 
     # Summary
-    logger.info("\n" + "=" * 70)
+    logger.info("=" * 70)
     logger.info("HTML generation complete")
     logger.info("=" * 70)
     logger.info(f"Total episodes: {len(episode_dirs)}")
@@ -1062,7 +1062,7 @@ def generate_all_keywords(root_dir: pathlib.Path = OUTPUT_ROOT, api_url: str = O
 
     try:
         for i, episode_dir in enumerate(episode_dirs, start=1):
-            logger.info(f"\n{'='*70}")
+            logger.info(f"{'='*70}")
             logger.info(f"Processing episode {i}/{len(episode_dirs)}: {episode_dir.name}")
             logger.info(f"{'='*70}")
 
@@ -1153,7 +1153,7 @@ def main():
         logger.info(f"Found {len(episode_dirs)} episode directories")
 
         for i, episode_dir in enumerate(episode_dirs, start=1):
-            logger.info(f"\n{'='*70}")
+            logger.info(f"{'='*70}")
             logger.info(f"Processing episode {i}/{len(episode_dirs)}: {episode_dir.name}")
             logger.info(f"{'='*70}")
 
@@ -1189,7 +1189,7 @@ def main():
         generate_all_html(episodes_root)
 
         # Summary
-        logger.info("\n" + "=" * 70)
+        logger.info("=" * 70)
         logger.info("Transcription process complete")
         logger.info("=" * 70)
         logger.info(f"Total episodes: {len(episode_dirs)}")

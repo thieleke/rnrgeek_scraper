@@ -608,7 +608,7 @@ def download_rss_episodes(feed_url: str, root_dir: pathlib.Path, delay: float = 
     root_dir.mkdir(parents=True, exist_ok=True)
 
     for i, item in enumerate(items, start=1):
-        logger.info(f"\n{'='*70}")
+        logger.info(f"{'='*70}")
         logger.info(f"Episode {i}/{len(items)}")
         logger.info(f"{'='*70}")
         process_rss_item(item, root_dir)
@@ -741,7 +741,7 @@ def main() -> None:
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 
     for i, url in enumerate(urls_to_process, start=1):
-        logger.info(f"\n{'='*70}")
+        logger.info(f"{'='*70}")
         logger.info(f"Episode {i}/{len(urls_to_process)}")
         logger.info(f"{'='*70}")
         process_episode(url, OUTPUT_ROOT)
