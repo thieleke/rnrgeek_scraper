@@ -47,6 +47,36 @@ def test_sanitize_name_empty_falls_back_to_episode():
     assert sanitize_name("???") == "episode"
 
 
+def test_sanitize_name_slash_does_not_become_a_subdirectory():
+    # "AC/DC Show Review" used to survive as-is and nest the episode folder.
+    assert sanitize_name("2026-08-11 - AC/DC Show Review") == "2026-08-11 - AC DC Show Review"
+
+
+def test_sanitize_name_strips_both_path_separators():
+    result = sanitize_name("Deep Purple/yes\\Show Review")
+    assert "/" not in result and "\\" not in result
+    assert result == "Deep Purple yes Show Review"
+
+
+def test_sanitize_name_strips_windows_forbidden_chars():
+    result = sanitize_name('Who|What: Yes*No? <tag> "q"')
+    assert not set(result) & set('<>:"/\\|?*')
+    assert result == "Who What Yes No tag q"
+
+
+def test_sanitize_name_escapes_windows_reserved_names():
+    for reserved in ("CON", "nul", "COM1", "LPT9"):
+        assert sanitize_name(reserved) == f"{reserved}_"
+    # Only exact matches are reserved.
+    assert sanitize_name("CONtinued") == "CONtinued"
+
+
+def test_sanitize_name_has_no_leading_or_trailing_dot_or_space():
+    for raw in (" .hidden. ", "trailing dot.", "..", "  "):
+        result = sanitize_name(raw)
+        assert result == result.strip(" .")
+
+
 # --------------------------------------------------------------------------- #
 # filename_from_contenturl
 # --------------------------------------------------------------------------- #
@@ -60,6 +90,14 @@ def test_filename_from_contenturl_keeps_extension_when_truncating():
     result = filename_from_contenturl(url)
     assert result.endswith(".mp3")
     assert len(result) <= 250
+
+
+def test_filename_from_contenturl_sanitizes_the_extension():
+    assert filename_from_contenturl("https://example.com/weird:name*.mp3") == "weird_name.mp3"
+
+
+def test_filename_from_contenturl_escapes_reserved_stem():
+    assert filename_from_contenturl("https://example.com/NUL.mp3") == "NUL_.mp3"
 
 
 # --------------------------------------------------------------------------- #

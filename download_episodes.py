@@ -225,30 +225,45 @@ def collect_episode_urls(input_dir: pathlib.Path, output_file: pathlib.Path) -> 
         logger.error(f"Could not write to {output_file}: {exc}")
 
 
+# Windows refuses these device names for a file or directory, with or without
+# an extension, even though POSIX allows them.
+_WINDOWS_RESERVED_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"COM{i}" for i in range(10)]
+    + [f"LPT{i}" for i in range(10)]
+)
+
+
 def sanitize_name(name: str, max_length: int = 250) -> str:
     """
     Replace every character that is unsafe for a file name with an
-    underscore, keep only ASCII letters, digits, hyphens, underscores, spaces, and forward slashes.
+    underscore, keep only ASCII letters, digits, hyphens, underscores, and spaces.
     Remove all unicode and non-filename safe characters.
     Collapse multiple spaces or underscores into a single space,
     and trim surrounding whitespace.
     Limit the result to max_length characters (default 250).
+
+    The result is safe as a single path component on Windows, macOS, and Linux:
+    no path separators, no characters Windows forbids, no reserved device name,
+    and no leading or trailing dot or space.
     """
     import unicodedata
     name = name.strip()
     # Normalize unicode to NFKD and encode to ASCII, ignoring non-ASCII
     name = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode('ascii')
-    # Replace any character not safe for filenames (including /) with underscore
-    name = re.sub(r'[^A-Za-z0-9_\- /]+', "_", name)
+    # Replace any character not safe for filenames with underscore.  Both path
+    # separators are in there: a title like "AC/DC Show Review" used to survive
+    # as-is and turn the episode folder into a nested directory.
+    name = re.sub(r'[^A-Za-z0-9_\- ]+', "_", name)
     # Collapse multiple spaces or underscores into a single space
     name = re.sub(r"[_\s]+", " ", name)
     name = name.strip() or "episode"
     # Truncate to max_length if needed
     if len(name) > max_length:
         name = name[:max_length].rstrip()
-    # Remove a trailing slash if present
-    while name.endswith('/'):
-        name = name[:-1].rstrip()
+    # Every reserved name is short enough that this cannot exceed max_length.
+    if name.upper() in _WINDOWS_RESERVED_NAMES:
+        name = f"{name}_"
     return name
 
 
@@ -264,6 +279,10 @@ def filename_from_contenturl(url: str, max_length: int = 250) -> str:
 
     # Keep the extension, but sanitize only the stem
     stem, ext = os.path.splitext(base)
+
+    # The extension comes straight off the URL path, so it needs sanitizing
+    # too - keep the dot, underscore anything unsafe.
+    ext = re.sub(r"[^A-Za-z0-9.]+", "_", ext)
 
     # Calculate how much space we have for the stem (reserve space for extension)
     available_length = max_length - len(ext)

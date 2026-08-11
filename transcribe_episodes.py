@@ -24,6 +24,9 @@ import requests
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup
+
 from common import detect_ai_transcription_stutter_error, get_logger, load_config
 
 logger = get_logger(__name__, 'transcribe_output.log')
@@ -59,6 +62,33 @@ OPENAI_TEMPERATURE = _llm_cfg.get("temperature", 0.5)  # Temperature for respons
 # Audio/video file extensions to process
 MEDIA_EXTENSIONS = {".mp3", ".m4a", ".mp4", ".wav", ".ogg", ".flac", ".aac", ".webm", ".mov", ".avi", ".m4v"}
 VIDEO_EXTENSIONS = {".mp4", ".m4a", ".mov", ".avi", ".m4v"}
+
+
+def escape_html(text) -> Markup:
+    """Escape HTML special characters.
+
+    Every episode page ever generated used this exact mapping, so it stays the
+    escaper for episode.html rather than Jinja's (which emits &#34; and &#39;).
+    Returning Markup keeps autoescape from escaping the result a second time.
+    """
+    return Markup(str(text)
+                  .replace('&', '&amp;')
+                  .replace('<', '&lt;')
+                  .replace('>', '&gt;')
+                  .replace('"', '&quot;')
+                  .replace("'", '&#39;'))
+
+
+# Jinja2 environment for episode.html.  trim_blocks/lstrip_blocks let the block
+# tags sit on their own lines without injecting whitespace the hand-built HTML
+# never had.
+_template_env = Environment(
+    loader=FileSystemLoader(str(pathlib.Path(__file__).resolve().parent / "templates")),
+    autoescape=select_autoescape(["html", "xml"]),
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+_template_env.filters["esc"] = escape_html
 
 
 def find_media_file(episode_dir: pathlib.Path) -> pathlib.Path | None:
@@ -577,253 +607,8 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
         except (OSError, IOError) as exc:
             logger.warning(f"Error reading AI summary from {episode_dir.name}: {exc}")
 
-    # Build the HTML content
-    html_prefix = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<title>Rock & Roll Geek Show – {title}</title>
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700&display=swap" rel="stylesheet">
-<style>
-/* ------------- Theme & Basics ------------- */
-:root{{
-  /* Colors */
-  --bg: #FAFAFA;
-  --text: #3A3A3A;
-  --accent: #E63946;
-  --primary: #1A1A1D;
-  --border: #DADADA;
-  --code-bg: #F5F5F5;
-}}
-*, *::before, *::after{{box-sizing:border-box;}}
-body{{
-  margin:0 auto;
-  max-width:1200px;
-  padding:2rem 1rem;
-  background:var(--bg);
-  color:var(--text);
-  line-height:1.6;
-  font-family:'Roboto',sans-serif;
-}}
-h1,h2{{font-family:'Merriweather', serif; }}
-h1{{margin:0 0 .75rem; font-size:2.5rem; color:var(--primary); }}
-h2{{margin:2rem 0 .5rem; font-size:1.75rem; color:var(--primary); }}
-strong{{color:var(--accent);}}
-p{{margin:.75rem 0;}}
-hr{{
-  border:none;
-  height:1px;
-  background:var(--border);
-  margin:2rem 0;
-}}
-blockquote{{
-  margin:.75rem 0;
-  padding:.8rem 1.2rem;
-  color:var(--text);
-  background:var(--code-bg);
-  border-left:.25rem solid var(--accent);
-  font-style:italic;
-}}
-blockquote p{{margin:0;}}
-table{{
-  width:100%;
-  border-collapse:collapse;
-  margin:1rem 0;
-}}
-th,td{{
-  padding:.75rem 1rem;
-  text-align:left;
-}}
-th{{
-  background:var(--primary);
-  color:white;
-}}
-tbody tr:nth-child(odd){{background:var(--code-bg);}}
-tbody tr:hover{{background:#EEE;}}
-ul{{margin:0 0 1rem 1.25rem;}}
-ul li{{margin:.3rem 0;}}
-ul ul{{margin-left:.75rem;}}
-code{{
-  font-family:'Source Code Pro',monospace,serif;
-  background:var(--code-bg);
-  padding:.1rem .4rem;
-  border-radius:3px;
-}}
-
-/* ------------- Back Button ------------- */
-.back-button{{
-  display: inline-block;
-  margin-bottom: 1.5rem;
-  padding: 0.5rem 1rem;
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--primary);
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background 0.2s ease;
-}}
-.back-button:hover{{
-  background: #E8E8E8;
-}}
-.back-button svg{{
-  width: 1rem;
-  height: 1rem;
-  vertical-align: middle;
-  margin-right: 0.5rem;
-  fill: var(--accent);
-}}
-
-/* ------------- Audio Player ------------- */
-.audio-player-container{{
-  margin: 1.5rem 0;
-  padding: 1.25rem;
-  background: var(--code-bg);
-  border-radius: 4px;
-}}
-.audio-player-label{{
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--primary);
-  margin-bottom: 0.75rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}}
-.audio-player-label svg{{
-  width: 1.5rem;
-  height: 1.5rem;
-  fill: var(--accent);
-  flex-shrink: 0;
-}}
-audio{{
-  width: 100%;
-  margin-top: 0.5rem;
-  outline: none;
-}}
-audio::-webkit-media-controls-panel{{
-  background-color: var(--bg);
-}}
-audio::-webkit-media-controls-play-button,
-audio::-webkit-media-controls-pause-button{{
-  background-color: var(--accent);
-  border-radius: 50%;
-}}
-
-/* ------------- Collapsible Sections (Description) ------------- */
-.collapsible-section{{
-  margin: 2rem 0;
-}}
-.collapsible-toggle{{
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 1rem;
-  cursor: pointer;
-  font-weight: 700;
-  color: var(--primary);
-  transition: all 0.3s ease;
-  user-select: none;
-}}
-.collapsible-toggle:hover{{
-  background: #E8E8E8;
-}}
-.collapsible-toggle svg{{
-  width: 1.25rem;
-  height: 1.25rem;
-  fill: var(--accent);
-  transition: transform 0.3s ease;
-  flex-shrink: 0;
-}}
-.collapsible-toggle.active svg{{
-  transform: rotate(90deg);
-}}
-.collapsible-content{{
-  max-height: 0;
-  overflow: hidden;
-  transition: max-height 0.3s ease;
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-top: none;
-  border-radius: 0 0 4px 4px;
-}}
-.collapsible-content.active{{
-  max-height: 600px;
-  overflow-y: auto;
-  padding: 1rem;
-}}
-.collapsible-content blockquote{{
-  margin: 0;
-  border-left: none;
-}}
-.collapsible-content pre{{
-  margin: 0;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
-  line-height: 1.4;
-  color: var(--text);
-}}
-
-/* ------------- Transcript Section ------------- */
-.transcript-section{{
-  margin: 2rem 0;
-}}
-.transcript-content{{
-  max-height: 600px;
-  overflow-y: auto;
-  padding: 1rem;
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}}
-.transcript-content pre{{
-  margin: 0;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
-  line-height: 1.4;
-  color: var(--text);
-}}
-
-/* ------------- Mobile friendly ------------- */
-@media (max-width:768px){{
-  body{{
-    padding: 1.5rem 1rem;
-  }}
-  h1{{font-size:2rem;}}
-  h2{{font-size:1.5rem;}}
-  table,th,td{{display:block; width:100%;}}
-  tr{{border-bottom:1px solid var(--border);}}
-  th{{position:sticky;top:0;}}
-}}
-</style>
-</head>
-
-<body>
-"""
-
-    html_suffix = """</body>
-</html>"""
-
     # Create the page title
     page_title = f"{date_published} - {episode_name}"
-
-    # Escape HTML special characters in content
-    def escape_html(text):
-        """Escape HTML special characters"""
-        return (text.replace('&', '&amp;')
-                    .replace('<', '&lt;')
-                    .replace('>', '&gt;')
-                    .replace('"', '&quot;')
-                    .replace("'", '&#39;'))
 
     # Convert markdown to HTML using pandoc
     def markdown_to_html_pandoc(markdown_text):
@@ -860,51 +645,13 @@ audio::-webkit-media-controls-pause-button{{
             logger.warning(f"Pandoc error for {episode_dir.name}: {exc}, falling back to escaped text")
             return f"<p>{escape_html(markdown_text)}</p>"
 
-    # Build the body content
-    body_content = f"""<button class="back-button" onclick="if(window.history&&window.history.length>1){{window.history.back()}}else{{var p=location.pathname.split('/');p.length=Math.max(2,p.length-3);location.href=p.join('/')+'/'}}">
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-    <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
-  </svg>
-  Back
-</button>
-<h1>{escape_html(page_title)}</h1>\n"""
-
-    # Add embedded audio player if the podbean content_url is available
-    if content_url:
-        body_content += f"""
-<div class="audio-player-container">
-  <div class="audio-player-label">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-      <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
-    </svg>
-  </div>
-  <audio controls preload="metadata">
-    <source src="{escape_html(content_url)}" type="audio/mpeg">
-    Your browser does not support the audio player. <a href="{escape_html(content_url)}" target="_blank" rel="noopener noreferrer">Download the episode</a>
-  </audio>
-</div>
-"""
-
+    # Description keeps its line breaks; the escaped replacement has to stay
+    # markup, or Markup.replace() would escape the <br> right back out.
+    description_html = ""
     if description:
-        description_html = escape_html(description).replace('\n', '<br>\n')
-        body_content += f"""
-<div class="collapsible-section">
-  <h2>Description</h2>
-  <div class="collapsible-toggle active" onclick="toggleSection(this)">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-      <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
-    </svg>
-  </div>
-  <div class="collapsible-content active">
-    <blockquote>
-{description_html}
-    </blockquote>
-  </div>
-</div>
-"""
+        description_html = escape_html(description).replace('\n', Markup('<br>\n'))
 
-    if summary:
-        body_content += markdown_to_html_pandoc(summary)
+    summary_html = markdown_to_html_pandoc(summary) if summary else ""
 
     # Add transcript section if transcript file exists
     transcript_file = None
@@ -923,29 +670,15 @@ audio::-webkit-media-controls-pause-button{{
         except (OSError, IOError) as exc:
             logger.warning(f"Error reading transcript from {episode_dir.name}: {exc}")
 
-    if transcript_content:
-        body_content += f"""
-<div class="transcript-section">
-  <h2>Transcript</h2>
-  <div class="transcript-content">
-    <pre>{escape_html(transcript_content)}</pre>
-    <pre>{escape_html(keywords)}</pre>
-  </div>
-</div>
-"""
-
-    body_content += """
-<script>
-function toggleSection(toggle) {
-  const content = toggle.nextElementSibling;
-  toggle.classList.toggle('active');
-  content.classList.toggle('active');
-}
-</script>
-"""
-
     # Combine everything
-    html_content = html_prefix.format(title=escape_html(page_title)) + body_content + html_suffix
+    html_content = _template_env.get_template("episode.html").render(
+        title=page_title,
+        content_url=content_url,
+        description_html=description_html,
+        summary_html=summary_html,
+        transcript=transcript_content,
+        keywords=keywords,
+    )
 
     try:
         with open(html_file, 'w+', encoding='utf-8') as f:
