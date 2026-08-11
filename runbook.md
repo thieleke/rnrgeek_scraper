@@ -311,20 +311,23 @@ This script imports [`generate_all_html()`](transcribe_episodes.py:982) from `tr
 
 ---
 
-### Stage 4: Generate HTML Index
+### Stage 4: Generate HTML Index and RSS Feed
 
 **Script:** [`generate_html_index.py`](generate_html_index.py)
 
-**Purpose:** Create a browsable HTML grid of all episodes with client-side search functionality.
+**Purpose:** Create a browsable HTML grid of all episodes with client-side search functionality, plus an RSS 2.0 podcast feed of the most recent episodes.
 
 **Commands:**
 
 ```bash
-# Generate full episode index
+# Generate full episode index + rnrgeek.xml feed
 uv run generate_html_index.py episodes
 
-# Generate track-by-track review index only
+# Generate track-by-track review index + track_by_track.xml feed
 uv run generate_html_index.py episodes --track_by_track
+
+# Skip feed generation
+uv run generate_html_index.py episodes --no-rss
 ```
 
 **Workflow:**
@@ -336,13 +339,23 @@ uv run generate_html_index.py episodes --track_by_track
    - Hover effects with elevation
    - Client-side search powered by `episodes_search.json`
    - Episodes displayed newest-first (reversed sort order)
+   - A `<link rel="alternate">` in the `<head>` pointing at the feed
+4. Builds the RSS feed via [`build_rss_feed()`](generate_html_index.py:222), reading each episode's `metadata.json` for title, description, GUID and enclosure URL
 
 **Output Files:**
 
-| Command | Output |
-|---|---|
-| Default | `index.html` |
-| `--track_by_track` | `track_by_track.html` |
+| Command | HTML | Feed |
+|---|---|---|
+| Default | `index.html` | `rnrgeek.xml` |
+| `--track_by_track` | `track_by_track.html` | `track_by_track.xml` |
+
+**RSS notes:**
+
+- **Set `site_base_url`** in the `[rss]` section of `config.toml` (or pass `--site-base-url`). It is the absolute URL that `public_html/` is served from. Without it the feed omits `<atom:link rel="self">` and items link to each episode's canonical URL from `metadata.json` instead of the generated `episode.html` pages; the script prints a warning.
+- Publication dates come from the `YYYY-MM-DD` prefix of the episode directory name, which [`download_episodes.py`](download_episodes.py:517) builds from the episode's own publication date and treats as the episode's identity (any existing folder with the same date is the same episode). Feed items are dated at midnight UTC; the `pubDate` in `metadata.json` is ignored, since only 18 episodes carry one. A directory without a valid date prefix sorts to the end of the feed and omits `<pubDate>` rather than emitting an empty one.
+- `<enclosure length>` is taken from the local audio file, but only when its filename matches the basename of the enclosure URL — the URL normally points at Libsyn, and a re-uploaded remote file would make the local size wrong.
+- `lastBuildDate` is derived from the newest episode, not the wall clock, so regenerating an unchanged episode set produces a byte-identical file.
+- Apple Podcasts additionally requires `email` and `image_url` in the `[rss]` config section before the feed is submittable.
 
 ---
 
@@ -499,6 +512,10 @@ episodes/
 | `episodes_dir` | `./episodes` | Input episode directory |
 | `-o`, `--output` | `index.html` / `track_by_track.html` | Output HTML file |
 | `--track_by_track` | `false` | Filter to track-by-track reviews only |
+| `--rss-output` | `rnrgeek.xml` / `track_by_track.xml` | Output RSS feed file |
+| `--rss-episode-count` | `40` (`[rss] episode_count`) | Most recent episodes to include in the feed |
+| `--site-base-url` | `[rss] site_base_url` | Absolute URL `public_html/` is published under |
+| `--no-rss` | `false` | Skip RSS feed generation |
 
 ---
 

@@ -21,6 +21,28 @@ model_file = "ggml-medium-q8_0.bin"
 #model_file = "ggml-large-v3.bin"
 threads = 6
 
+[rss]
+# Absolute URL that the generated site (the local public_html directory) is
+# published under, with no trailing path beyond it. Set this: item links,
+# enclosure fallbacks and <atom:link rel="self"> are all resolved against it,
+# and a feed with relative links is not valid RSS. When it is empty, item links
+# fall back to each episode's canonical URL from metadata.json and the self
+# link is omitted.
+site_base_url = "https://thieleke.com/rnrgeek/"
+# Channel-level metadata.
+title = "The (Unofficial) Rock and Roll Geek Show Feed"
+description = "Rock and Roll talk, interviews, and music from Michael Butler."
+link = "https://www.americanheartbreak.com/rnrgeekwp/"
+language = "en-us"
+author = "Michael Butler"
+# Apple Podcasts requires an owner email and cover art for a submittable feed.
+email = "rockandrollgeek@gmail.com"
+image_url = "https://www.americanheartbreak.com/rnrgeekwp/wp-content/uploads/2018/01/geekshowCircleLogo.png"
+category = "Music"
+explicit = "false"
+# Number of most recent episodes to include in the feed.
+episode_count = 40
+
 [llm]
 # OpenAI-compatible API used for AI summaries and keyword extraction.
 api_url = "http://10.0.0.1:1234/v1/chat/completions"
