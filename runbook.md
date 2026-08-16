@@ -14,7 +14,6 @@ This runbook documents the complete end-to-end pipeline for downloading podcast 
    - [Stage 3: Generate Episode HTML Pages](#stage-3-generate-episode-html-pages)
    - [Stage 4: Generate HTML Index](#stage-4-generate-html-index)
    - [Stage 5: Build Search Index](#stage-5-build-search-index)
-   - [Stage 6: Generate Keyword Heatmap](#stage-6-generate-keyword-heatmap)
 4. [Episode Directory Structure](#4-episode-directory-structure)
 5. [Configuration Reference](#5-configuration-reference)
 6. [Troubleshooting](#6-troubleshooting)
@@ -77,13 +76,6 @@ This runbook documents the complete end-to-end pipeline for downloading podcast 
 │  index.html               episodes_fts.db → episodes_search.json      │
 │  track_by_track.html                                           │
 │                                                                 │
-│  ┌──────────────────────┐                                          │
-│  │ generate_heatmap.py  │                                          │
-│  └────────┬─────────────┘                                          │
-│           │                                                         │
-│           ▼                                                         │
-│  public_html/heatmap.html                                           │
-│                                                                         │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -411,32 +403,6 @@ The generated `episodes_search.json` is consumed by the JavaScript in [`index.ht
 
 ---
 
-### Stage 6: Generate Keyword Heatmap
-
-**Script:** [`generate_heatmap.py`](generate_heatmap.py)
-
-**Purpose:** Aggregate all keywords across episodes and generate a visual heatmap showing keyword frequency.
-
-**Command:**
-
-```bash
-python generate_heatmap.py episodes -o public_html/heatmap.html
-```
-
-**Workflow:**
-
-1. Walks all episode directories and loads each `keywords.json` via [`collect_keywords()`](generate_heatmap.py:14)
-2. Builds a frequency counter of all keywords
-3. Generates a static HTML page with:
-   - Dark-themed UI with gradient header
-   - Searchable/filterable keyword list
-   - Frequency-based color coding (heatmap visualization)
-   - Sortable columns (by term or count)
-   - Minimum count filter to reduce noise
-
-**Output:** `public_html/heatmap.html`
-
----
 
 ## 4. Episode Directory Structure
 
@@ -575,9 +541,6 @@ uv run generate_html_index.py episodes --track_by_track
 
 # Step 5: Build search index
 python database_update.py episodes
-
-# Step 6: Generate keyword heatmap
-python generate_heatmap.py episodes -o public_html/heatmap.html
 ```
 
 ### Partial Re-runs
@@ -601,4 +564,3 @@ All scripts are **idempotent** — they skip already-processed content:
 | Index HTML | `index.html`, `track_by_track.html` | Yes |
 | Search JSON | `public_html/episodes_search.json` | No (`.gitignore:8`) |
 | FTS Database | `episodes_fts.db` | No (`.gitignore:7`) |
-| Heatmap | `public_html/heatmap.html` | No (`.gitignore`) |
