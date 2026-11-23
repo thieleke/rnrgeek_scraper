@@ -8,6 +8,7 @@ or, without pytest:
     python tests/test_pipeline.py
 """
 
+import os
 import pathlib
 import sys
 import tempfile
@@ -15,9 +16,11 @@ import tempfile
 # Make the repo root importable when running from anywhere
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
+import common
+import transcribe_episodes
 from common import detect_ai_transcription_stutter_error
 from download_episodes import filename_from_contenturl, html_to_text, sanitize_name
-from transcribe_episodes import parse_keywords_response
+from transcribe_episodes import build_transcribe_command, parse_extra_args, parse_keywords_response
 
 
 # --------------------------------------------------------------------------- #
@@ -174,6 +177,79 @@ def test_stutter_ignores_music_lines():
 def test_stutter_missing_file_is_ok():
     missing = pathlib.Path("does") / "not" / "exist.txt"
     assert detect_ai_transcription_stutter_error(missing) is False
+
+
+# --------------------------------------------------------------------------- #
+# whisper-cli command building (extra_args / VAD)
+# --------------------------------------------------------------------------- #
+def test_parse_extra_args_list():
+    assert parse_extra_args(["-mc", 0, "-et", 2.8]) == ["-mc", "0", "-et", "2.8"]
+
+
+def test_parse_extra_args_string_is_split_shell_style():
+    assert parse_extra_args('-mc 0 --prompt "Rock and Roll Geek"') == ["-mc", "0", "--prompt", "Rock and Roll Geek"]
+
+
+def test_parse_extra_args_empty_and_invalid():
+    assert parse_extra_args(None) == []
+    assert parse_extra_args("") == []
+    assert parse_extra_args(42) == []
+
+
+def _build(model_file: str, vad_enabled: bool, vad_model: pathlib.Path, extra_args: list[str]) -> list[str]:
+    """Run build_transcribe_command() with temporarily patched settings."""
+    te = transcribe_episodes
+    saved = (te.MODEL_FILE, te.VAD_ENABLED, te.VAD_MODEL_FILE, te.WHISPER_EXTRA_ARGS)
+    te.MODEL_FILE = pathlib.Path(model_file)
+    te.VAD_ENABLED = vad_enabled
+    te.VAD_MODEL_FILE = vad_model
+    te.WHISPER_EXTRA_ARGS = extra_args
+    try:
+        return build_transcribe_command(pathlib.Path("episode.mp3"))
+    finally:
+        te.MODEL_FILE, te.VAD_ENABLED, te.VAD_MODEL_FILE, te.WHISPER_EXTRA_ARGS = saved
+
+
+def test_build_command_adds_vad_and_extra_args_before_input():
+    with tempfile.TemporaryDirectory() as td:
+        vad_model = pathlib.Path(td) / "ggml-silero-v6.2.0.bin"
+        vad_model.touch()
+        cmd = _build("ggml-medium-q8_0.bin", True, vad_model, ["-mc", "0"])
+    assert cmd[-6:] == ["--vad", "-vm", str(vad_model), "-mc", "0", "episode.mp3"]
+
+
+def test_build_command_skips_missing_vad_model():
+    cmd = _build("ggml-medium-q8_0.bin", True, pathlib.Path("does/not/exist.bin"), [])
+    assert "--vad" not in cmd
+    assert cmd[-1] == "episode.mp3"
+
+
+def test_build_command_parakeet_ignores_vad_and_extra_args():
+    with tempfile.TemporaryDirectory() as td:
+        vad_model = pathlib.Path(td) / "ggml-silero-v6.2.0.bin"
+        vad_model.touch()
+        cmd = _build("ggml-parakeet-tdt-0.6b-v3-q8_0.bin", True, vad_model, ["-mc", "0"])
+    assert pathlib.Path(cmd[0]).stem == "parakeet-cli"
+    assert "--vad" not in cmd and "-mc" not in cmd
+
+
+def test_env_bool_override_coerces_and_ignores_junk():
+    saved = os.environ.get("WHISPER_VAD")
+    try:
+        config: dict = {}
+        os.environ["WHISPER_VAD"] = "TRUE"
+        common._apply_env_overrides(config)
+        assert config["transcribe"]["vad"] is True
+
+        config = {"transcribe": {"vad": True}}
+        os.environ["WHISPER_VAD"] = "maybe"
+        common._apply_env_overrides(config)
+        assert config["transcribe"]["vad"] is True
+    finally:
+        if saved is None:
+            os.environ.pop("WHISPER_VAD", None)
+        else:
+            os.environ["WHISPER_VAD"] = saved
 
 
 # --------------------------------------------------------------------------- #

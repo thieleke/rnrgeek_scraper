@@ -10,13 +10,16 @@ For each episode folder in OUTPUT_ROOT, this script:
 3. Saves the transcription as a .txt file with the same base name
 
 Command format:
-{WHISPER_PATH}/whisper-cli.exe -m {MODELS_PATH}/ggml-medium-q8_0.bin -t 6 -otxt {INPUT_FILENAME} > {OUTPUT_FILENAME}
+{WHISPER_PATH}/whisper-cli.exe -m {MODELS_PATH}/{MODEL_FILE} -t {THREADS} [--vad -vm {VAD_MODEL}] [{EXTRA_ARGS}] {INPUT_FILENAME} > {OUTPUT_FILENAME}
 """
 
 import argparse
 import json
+import os
 import pathlib
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -31,26 +34,96 @@ from common import detect_ai_transcription_stutter_error, get_logger, load_confi
 
 logger = get_logger(__name__, 'transcribe_output.log')
 
-# Configuration - defaults may be overridden in config.toml
+# Configuration - defaults may be overridden in config.toml (or environment
+# variables, see ENV_OVERRIDES in common.py)
 _transcribe_cfg = load_config("transcribe")
 _llm_cfg = load_config("llm")
 
 OUTPUT_ROOT = pathlib.Path(_transcribe_cfg.get("episodes_dir", "./episodes"))
 
-# Windows example: "C:/whisper"; macOS/Linux example: "/usr/local/bin"
-WHISPER_PATH = pathlib.Path(_transcribe_cfg.get("whisper_path", "C:/dev/whisper.cpp/whisper-cli.exe"))
+# Platform-aware executable suffix: Windows builds ship .exe, POSIX builds do not.
+_EXE = ".exe" if os.name == "nt" else ""
+
+# Windows example: "C:/whisper"; macOS/Linux example: "/usr/local/bin".
+# In Docker the built whisper.cpp lives at /opt/whisper.cpp (see Dockerfile).
+_DEFAULT_WHISPER_PATH = "C:/dev/whisper.cpp" if os.name == "nt" else "/opt/whisper.cpp"
+WHISPER_PATH = pathlib.Path(_transcribe_cfg.get("whisper_path", _DEFAULT_WHISPER_PATH))
 
 # Windows example: "C:/whisper/models"; macOS/Linux example: "/usr/local/share/whisper/models"
-MODELS_PATH = pathlib.Path(_transcribe_cfg.get("models_path", "C:/dev/whisper.cpp/models"))
+_DEFAULT_MODELS_PATH = "C:/dev/whisper.cpp/models" if os.name == "nt" else "/opt/whisper.cpp/models"
+MODELS_PATH = pathlib.Path(_transcribe_cfg.get("models_path", _DEFAULT_MODELS_PATH))
 
-WHISPER_EXECUTABLE = WHISPER_PATH / "whisper-cli.exe"
-PARAKEET_EXECUTABLE = WHISPER_PATH / "parakeet-cli.exe"
+WHISPER_EXECUTABLE = WHISPER_PATH / f"whisper-cli{_EXE}"
+PARAKEET_EXECUTABLE = WHISPER_PATH / f"parakeet-cli{_EXE}"
 
-# MODEL_FILE = MODELS_PATH / _transcribe_cfg.get("model_file", "ggml-medium-q8_0.bin")
-MODEL_FILE = MODELS_PATH / _transcribe_cfg.get("model_file", "ggml-parakeet-tdt-0.6b-v3-f16.bin")
+MODEL_FILE = MODELS_PATH / _transcribe_cfg.get("model_file", "ggml-medium-q8_0.bin")
 THREADS = _transcribe_cfg.get("threads", 6)
 
-FFMPEG_EXECUTABLE = WHISPER_PATH / "ffmpeg.exe"
+
+def parse_extra_args(value) -> list[str]:
+    """Normalize the [transcribe] extra_args setting to an argv list.
+
+    Accepts a TOML list (one element per argument) or a single string, which is
+    split shell-style; the WHISPER_EXTRA_ARGS environment variable arrives as a
+    string.  Anything else is ignored with an error.
+    """
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        return shlex.split(value)
+    if isinstance(value, list):
+        return [str(arg) for arg in value]
+    logger.error(f"Ignoring [transcribe] extra_args: expected a list or string, got {type(value).__name__}")
+    return []
+
+
+# Extra whisper-cli arguments appended to every whisper transcription
+# (e.g. ["-mc", "0", "-et", "2.8"] to curb repeated-line loops).
+WHISPER_EXTRA_ARGS = parse_extra_args(_transcribe_cfg.get("extra_args"))
+
+# Silero Voice Activity Detection: whisper-cli strips non-speech (silence,
+# instrumentals) before decoding.  A relative vad_model resolves against
+# MODELS_PATH; an absolute one is used as-is.
+VAD_ENABLED = bool(_transcribe_cfg.get("vad", False))
+VAD_MODEL_FILE = MODELS_PATH / _transcribe_cfg.get("vad_model", "ggml-silero-v6.2.0.bin")
+
+
+def is_parakeet_model() -> bool:
+    """True when MODEL_FILE is a parakeet model (run by parakeet-cli, not whisper-cli)."""
+    return "parakeet" in str(MODEL_FILE).lower()
+
+
+def selected_executable() -> pathlib.Path:
+    """The speech-to-text executable that MODEL_FILE needs."""
+    return PARAKEET_EXECUTABLE if is_parakeet_model() else WHISPER_EXECUTABLE
+
+
+def build_transcribe_command(media_file: pathlib.Path) -> list[str]:
+    """Return the speech-to-text command line for *media_file*.
+
+    Whisper models get Silero VAD (when enabled and the model file exists) and
+    the configured extra_args.  parakeet-cli accepts none of those options, so
+    parakeet models get only the model and thread arguments.
+    """
+    cmd = [str(selected_executable()), "-m", str(MODEL_FILE), "-t", str(THREADS)]
+    if not is_parakeet_model():
+        if VAD_ENABLED:
+            if VAD_MODEL_FILE.exists():
+                cmd += ["--vad", "-vm", str(VAD_MODEL_FILE)]
+            else:
+                logger.warning(f"VAD model not found: {VAD_MODEL_FILE} - transcribing without VAD")
+        cmd += WHISPER_EXTRA_ARGS
+    cmd.append(str(media_file))
+    return cmd
+
+
+# On POSIX (e.g. the Docker image) prefer a system ffmpeg on PATH (the apt
+# package); on Windows keep using the copy bundled next to the whisper
+# binaries so a host PATH ffmpeg never silently replaces it.
+if os.name == "nt":
+    FFMPEG_EXECUTABLE = WHISPER_PATH / f"ffmpeg{_EXE}"
+else:
+    FFMPEG_EXECUTABLE = pathlib.Path(shutil.which("ffmpeg") or (WHISPER_PATH / f"ffmpeg{_EXE}"))
 
 # OpenAI-compatible API Configuration for AI Summarization
 OPENAI_API_URL = _llm_cfg.get("api_url", "http://10.0.0.1:1234/v1/chat/completions")
@@ -298,15 +371,8 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
                 temp_wav_file.unlink()
             return False
 
-    # Build the command
-    text_to_speech_exe = PARAKEET_EXECUTABLE if "parakeet" in str(MODEL_FILE).lower() else WHISPER_EXECUTABLE
-    cmd = [
-        str(text_to_speech_exe),
-        "-m", str(MODEL_FILE),
-        "-t", str(THREADS),
-        str(media_file)
-    ]
-    
+    cmd = build_transcribe_command(media_file)
+
     try:
         # Run whisper-cli and capture output
         with open(output_file, 'w', encoding='utf-8') as outf:
@@ -344,7 +410,7 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
             output_file.unlink()
         raise
     except FileNotFoundError:
-        logger.error(f"ERROR - Whisper executable not found: {WHISPER_EXECUTABLE}")
+        logger.error(f"ERROR - Executable not found: {cmd[0]}")
         logger.error(f"Please update WHISPER_PATH in the script configuration")
         return False
     except Exception as exc:
@@ -864,8 +930,13 @@ def main():
             logger.error(f"Episode directory does not exist: {episodes_root}")
             sys.exit(1)
 
-        if not WHISPER_EXECUTABLE.exists():
-            logger.error(f"Whisper executable not found: {WHISPER_EXECUTABLE}")
+        # Check the executable that will actually be invoked (whisper-cli for
+        # whisper models, parakeet-cli for parakeet models) — not just
+        # whisper-cli — so a parakeet model can't pass preflight and die
+        # mid-run on a missing binary.
+        executable = selected_executable()
+        if not executable.exists():
+            logger.error(f"Executable not found: {executable}")
             logger.error("Please update WHISPER_PATH in the script configuration")
             #sys.exit(1)
 
@@ -874,9 +945,20 @@ def main():
             logger.error("Please update MODELS_PATH in the script configuration")
             #sys.exit(1)
 
-        logger.info(f"Whisper executable: {WHISPER_EXECUTABLE}")
+        if is_parakeet_model():
+            if VAD_ENABLED or WHISPER_EXTRA_ARGS:
+                logger.warning("vad and extra_args apply to whisper models only; ignored for parakeet")
+        elif VAD_ENABLED and not VAD_MODEL_FILE.exists():
+            logger.error(f"VAD model not found: {VAD_MODEL_FILE} - transcribing without VAD")
+            logger.error("Download it with whisper.cpp's models/download-vad-model script, "
+                         "or update [transcribe] vad_model")
+
+        logger.info(f"Executable: {executable}")
         logger.info(f"Model file: {MODEL_FILE}")
         logger.info(f"Threads: {THREADS}")
+        if not is_parakeet_model():
+            logger.info(f"VAD: {f'enabled ({VAD_MODEL_FILE})' if VAD_ENABLED else 'disabled'}")
+            logger.info(f"Extra args: {shlex.join(WHISPER_EXTRA_ARGS) if WHISPER_EXTRA_ARGS else '(none)'}")
         logger.info(f"Episode directory: {episodes_root}")
         logger.info("=" * 70)
 

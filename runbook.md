@@ -18,6 +18,7 @@ This runbook documents the complete end-to-end pipeline for downloading podcast 
 5. [Configuration Reference](#5-configuration-reference)
 6. [Troubleshooting](#6-troubleshooting)
 7. [Quick Reference](#7-quick-reference)
+8. [Docker](#8-docker)
 
 ---
 
@@ -90,7 +91,7 @@ This runbook documents the complete end-to-end pipeline for downloading podcast 
 | **Python** | >= 3.12 (see [`.python-version`](.python-version)) |
 | **Package Manager** | [`uv`](https://github.com/astral-sh/uv) for dependency management |
 | **Whisper.cpp** | [`whisper-cli.exe`](transcribe_episodes.py:52) and model file [`ggml-medium-q8_0.bin`](transcribe_episodes.py:56) for audio transcription |
-| **FFmpeg** | Bundled with Whisper.cpp for video-to-audio extraction ([`transcribe_episodes.py:62`](transcribe_episodes.py:62)) |
+| **FFmpeg** | Used for video-to-audio extraction ([`transcribe_episodes.py:64`](transcribe_episodes.py:64)). On Windows the copy bundled with Whisper.cpp is used; on POSIX (including the Docker image) a system `ffmpeg` on `PATH` is preferred |
 | **Pandoc** | Used for Markdown-to-HTML conversion in episode pages ([`transcribe_episodes.py:861`](transcribe_episodes.py:861)) |
 | **LLM Server** | OpenAI-compatible API endpoint for AI summaries and keyword generation |
 
@@ -208,8 +209,9 @@ For each episode:
    - Converts to 16kHz, mono, PCM 16-bit format
 4. Runs Whisper.cpp transcription:
    ```
-   whisper-cli.exe -m <model> -t <threads> <audio_file>
+   whisper-cli.exe -m <model> -t <threads> [--vad -vm <vad_model>] [<extra_args>] <audio_file>
    ```
+   built by [`build_transcribe_command()`](transcribe_episodes.py:101). VAD and `extra_args` apply to whisper models only; parakeet models run `parakeet-cli` with just `-m` and `-t`.
    Output is captured to `<audio_file>.txt` with SRT-style timestamps
 5. Validates the transcription for stutter errors via [`detect_ai_transcription_stutter_error()`](transcribe_episodes.py:107) — flags files with more than 75 duplicate content lines
 
@@ -457,6 +459,9 @@ episodes/
 | [`MODELS_PATH`](transcribe_episodes.py:56) | `C:/dev/whisper.cpp/models` | Model file directory |
 | [`MODEL_FILE`](transcribe_episodes.py:59) | `ggml-medium-q8_0.bin` | Whisper model filename |
 | [`THREADS`](transcribe_episodes.py:60) | `6` | CPU threads for Whisper |
+| [`WHISPER_EXTRA_ARGS`](transcribe_episodes.py:82) | `[]` | Extra whisper-cli arguments (`[transcribe] extra_args`; list or shell-style string). `["-mc", "0", "-et", "2.8"]` curbs repeated-line loops in music |
+| [`VAD_ENABLED`](transcribe_episodes.py:87) | `false` | Silero Voice Activity Detection (`[transcribe] vad`); strips silence and instrumentals before decoding |
+| [`VAD_MODEL_FILE`](transcribe_episodes.py:88) | `<models_path>/ggml-silero-v6.2.0.bin` | VAD model (`[transcribe] vad_model`; relative to `models_path` unless absolute). If missing, transcription runs without VAD |
 | [`OPENAI_API_URL`](transcribe_episodes.py:66) | `http://10.0.0.1:1234/v1/chat/completions` | LLM endpoint |
 | [`OPENAI_API_KEY`](transcribe_episodes.py:67) | `""` | API key |
 | [`OPENAI_MODEL`](transcribe_episodes.py:68) | `gemma4-26b-q4-qat-mtp` | Model name |
@@ -493,7 +498,8 @@ episodes/
 |---|---|---|
 | `Whisper executable not found` | Wrong `WHISPER_PATH` | Update [`WHISPER_PATH`](transcribe_episodes.py:52) |
 | `Model file not found` | Wrong `MODELS_PATH` | Update [`MODELS_PATH`](transcribe_episodes.py:56) |
-| `Detected excessive duplicate lines` | Whisper stutter error | Check [`detect_ai_transcription_stutter_error()`](transcribe_episodes.py:107); re-run transcription |
+| `Detected excessive duplicate lines` | Whisper stutter error (often a lyric line repeated across windows) | Check [`detect_ai_transcription_stutter_error()`](transcribe_episodes.py:107); set `extra_args = ["-mc", "0", "-et", "2.8"]` and/or `vad = true`, delete the `.txt`, and re-run transcription |
+| `VAD model not found` | `vad = true` but no Silero model at `vad_model` | Download `ggml-silero-v6.2.0.bin` into `models_path` (see `config.toml`), or set `vad = false` |
 | `ffmpeg returned error` | Video format unsupported | Ensure FFmpeg is at the correct path ([`FFMPEG_EXECUTABLE`](transcribe_episodes.py:62)) |
 
 ### AI Summary / Keyword Failures
@@ -564,3 +570,153 @@ All scripts are **idempotent** — they skip already-processed content:
 | Index HTML | `index.html`, `track_by_track.html` | Yes |
 | Search JSON | `public_html/episodes_search.json` | No (`.gitignore:8`) |
 | FTS Database | `episodes_fts.db` | No (`.gitignore:7`) |
+
+---
+
+## 8. Docker
+
+The full pipeline can run in Docker instead of on the host. The image is built
+from [`Dockerfile`](Dockerfile) (multi-stage: CUDA build of whisper.cpp + a
+runtime with `ffmpeg`, `pandoc`, and `uv`) and orchestrated by
+[`docker-compose.yml`](docker-compose.yml).
+
+### Prerequisites
+
+| Requirement | Details |
+|---|---|
+| **Docker** | Docker Engine or Docker Desktop with the Compose plugin |
+| **NVIDIA GPU** | NVIDIA driver + [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) (whisper.cpp is built with CUDA) |
+| **`.env` file** | Copy from [`.env.example`](.env.example) and set `LLM_API_URL` (and `LLM_API_KEY` if required) |
+
+### Configuration
+
+All settings come from environment variables (see [`.env.example`](.env.example)),
+which override the matching keys in [`config.toml`](config.toml) — the mapping
+lives in [`ENV_OVERRIDES`](common.py:26):
+
+| Variable | Overrides | Purpose |
+|---|---|---|
+| `LLM_API_URL` | `[llm] api_url` | OpenAI-compatible endpoint for summaries/keywords |
+| `LLM_API_KEY` | `[llm] api_key` | API key (may be empty for local servers) |
+| `LLM_MODEL` | `[llm] model` | Model name |
+| `WHISPER_PATH` | `[transcribe] whisper_path` | Directory containing `whisper-cli` (default `/opt/whisper.cpp`) |
+| `MODELS_PATH` | `[transcribe] models_path` | Model directory (default `/opt/whisper.cpp/models`) |
+| `WHISPER_MODEL_FILE` | `[transcribe] model_file` | Model filename, downloaded on first run |
+| `WHISPER_MODEL_URL` | — | Override the model download URL |
+| `WHISPER_MODEL_SHA256` | — | Optional sha256 the entrypoint verifies after download |
+| `WHISPER_THREADS` | `[transcribe] threads` | CPU threads for whisper-cli (tune to the container's CPU allocation) |
+| `WHISPER_EXTRA_ARGS` | `[transcribe] extra_args` | Extra whisper-cli arguments, split shell-style (e.g. `-mc 0 -et 2.8`) |
+| `WHISPER_VAD` | `[transcribe] vad` | Enable Silero VAD (`true`/`false`); the entrypoint then downloads the VAD model on first run |
+| `WHISPER_VAD_MODEL` | `[transcribe] vad_model` | VAD model filename (relative to `MODELS_PATH`) or absolute path |
+| `WHISPER_VAD_MODEL_URL` | — | Override the VAD model download URL |
+| `EPISODES_DIR` | `[transcribe] episodes_dir` | Episode directory (default `/app/episodes`) |
+| `FTS_DB_PATH` | — | SQLite FTS5 database path (default `/app/state/episodes_fts.db`, on the `state` volume) |
+| `BASE_URL` | `[download] base_url` | RSS feed / Podbean URL |
+| `DOWNLOAD_NUM_PAGES` | `[download] num_pages` | Podbean list pages to fetch (Podbean mode) |
+| `DOWNLOAD_MAX_RSS_EPISODES` | `[download] max_rss_episodes` | Max RSS items per run (RSS mode) |
+| `RSS_EPISODE_COUNT` | `[rss] episode_count` | Most recent episodes included in the RSS feed |
+| `SITE_BASE_URL` | `[rss] site_base_url` | Public URL of the generated site |
+| `WEB_PORT` | — | Host port for the optional web preview (default 8080) |
+| `LOG_DIR` | — | Directory for the per-script log files (default `/app/logs`, on the `logs` volume) |
+
+### Build and Run
+
+```bash
+# 1. Configure
+cp .env.example .env
+#    edit .env: set LLM_API_URL (and LLM_API_KEY if needed)
+
+# 2. Build the image (compiles whisper.cpp with CUDA — takes a while).
+#    The pipeline service is behind the "pipeline" profile, so name it
+#    explicitly; a bare `docker compose build` selects no service.
+docker compose build pipeline
+
+# 3. Run the full 5-stage pipeline (one-shot job, uses the GPU)
+docker compose run --rm pipeline
+```
+
+The entrypoint ([`docker/entrypoint.sh`](docker/entrypoint.sh)) downloads the
+whisper model into the `whisper-models` volume on first run, then executes the
+five pipeline stages. [`run_windows.ps1`](run_windows.ps1) runs the same five
+stages on the host and is kept in sync with the entrypoint. All stages are
+idempotent, so re-running is safe.
+
+Passing a command (e.g. `nvidia-smi`) skips the model download and runs the
+command directly.
+
+### Running a Single Stage
+
+Pass a command to override the default pipeline:
+
+```bash
+# Download only
+docker compose run --rm pipeline uv run download_episodes.py
+
+# Transcribe + AI content only
+docker compose run --rm pipeline uv run transcribe_episodes.py episodes
+
+# Rebuild the search index only
+docker compose run --rm pipeline uv run database_update.py episodes
+```
+
+### Web Preview (Optional)
+
+An nginx service (compose profile `web`) serves the generated `public_html/`
+directory for local browsing. Both volumes are mounted read-only under
+`/srv/www` — `public_html` at the document root and `episodes` at
+`/srv/www/episodes`, so the episode pages linked from `index.html` resolve.
+(`/srv/www` is used rather than the image's default
+`/usr/share/nginx/html` because Docker seeds an empty named volume from the
+image's contents at the mount point, which would fill `public_html` with
+nginx's root-owned placeholder pages; see the comments in
+[`docker-compose.yml`](docker-compose.yml) and
+[`docker/nginx.conf`](docker/nginx.conf).)
+
+```bash
+docker compose --profile web up
+# → http://localhost:8080
+```
+
+### Volumes
+
+| Volume | Mount | Contents |
+|---|---|---|
+| `episodes` | `/app/episodes` | Downloaded audio, transcripts, summaries, keywords, episode HTML |
+| `public_html` | `/app/public_html` | Generated index pages, RSS feeds, search JSON |
+| `whisper-models` | `/opt/whisper.cpp/models` | Whisper model weights (downloaded on first run) |
+| `logs` | `/app/logs` | Per-script log files (`output.log`, `transcribe_output.log`, `detect_errors.log`) |
+| `state` | `/app/state` | SQLite FTS5 search database (`episodes_fts.db`) |
+
+The FTS database is rebuilt from scratch on every run (`database_update.py` drops
+and recreates it), so the `state` volume is a convenience for querying the index
+between runs rather than accumulated state — the site's own search is driven by
+`public_html/episodes_search.json`. Query it with:
+
+```bash
+docker compose run --rm pipeline uv run python -c \
+  "import sqlite3; print(sqlite3.connect('/app/state/episodes_fts.db').execute(
+   \"select title from episodes_fts where episodes_fts match ? limit 5\", ('ramones',)).fetchall())"
+```
+
+Inspect or back up data with (the backup directory is created on the host;
+adjust the path for your OS — on Windows use a path Docker Desktop can see,
+e.g. `C:/Users/<you>/rnrgeek-backup`):
+
+```bash
+docker compose down          # stop everything (volumes persist)
+docker volume ls | grep rnrgeek
+mkdir -p ~/rnrgeek-backup
+docker run --rm -v rnrgeek_episodes:/data -v ~/rnrgeek-backup:/backup alpine \
+    cp -r /data/. /backup/episodes/
+```
+
+### Troubleshooting
+
+| Symptom | Cause | Solution |
+|---|---|---|
+| `could not select device driver "nvidia"` | NVIDIA Container Toolkit missing | Install it and restart Docker |
+| Model download fails | No internet / wrong URL | Set `WHISPER_MODEL_URL` in `.env` or pre-seed the `whisper-models` volume |
+| `API request error` during stage 2 | `LLM_API_URL` unreachable from the container | Verify the URL is public/reachable; for a LAN server use `host.docker.internal` (Docker Desktop) |
+| Slow transcription | GPU not used | Check `nvidia-smi` inside the container: `docker compose run --rm pipeline nvidia-smi` (custom commands skip the model download) |
+| Logs missing after `--rm` | Logs were written to the image layer | Logs now go to the `logs` volume (`/app/logs`); override with `LOG_DIR` |
+| Episode links 404 in web preview | `episodes` volume not mounted in nginx | The compose file mounts it at `/srv/www/episodes`; check `docker compose config` |

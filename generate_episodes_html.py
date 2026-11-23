@@ -33,10 +33,13 @@ except ImportError:
 
 
 # --- Configuration ---
-# By default, this script uses the OUTPUT_ROOT defined in transcribe_episodes.py.
+# By default, this script uses the OUTPUT_ROOT defined in transcribe_episodes.py,
+# which resolves [transcribe] episodes_dir from config.toml and the EPISODES_DIR
+# environment variable (see ENV_OVERRIDES in common.py). Sharing it keeps this
+# stage pointed at the same directory as the rest of the pipeline.
 # If you want to process a different directory, uncomment and set the path below.
 # EPISODES_DIR = pathlib.Path("path/to/your/episodes")
-EPISODES_DIR = pathlib.Path("episodes")
+EPISODES_DIR = OUTPUT_ROOT
 
 
 if __name__ == "__main__":

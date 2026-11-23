@@ -17,9 +17,28 @@ episode_delay_sec = 0.5
 episodes_dir = "./episodes"
 whisper_path = "C:/dev/whisper.cpp"
 models_path = "C:/dev/whisper.cpp/models"
-model_file = "ggml-medium-q8_0.bin"
+#model_file = "ggml-medium-q8_0.bin"
+model_file = "ggml-large-v3-turbo-q8_0.bin"
 #model_file = "ggml-large-v3.bin"
 threads = 6
+# Extra whisper-cli arguments appended to every transcription (whisper models
+# only; ignored for parakeet). A list with one element per argument, or one
+# string split shell-style (use forward slashes in paths).
+# To curb a lyric line repeating until the transcript fails:
+#   -mc 0    don't prompt each 30 s window with the previous window's text,
+#            which is what carries the repeat from one window to the next
+#   -et 2.8  retry windows that loop on a line of up to ~16 tokens (default 2.4
+#            catches ~11); much above 2.9 starts retrying normal speech
+extra_args = ["-mc", "0", "-et", "2.8"]
+#extra_args = []
+# Silero Voice Activity Detection: strip silence and instrumentals before
+# decoding. A relative vad_model resolves against models_path. If the model
+# file is missing, transcription runs without VAD and logs a warning.
+# Download with the whisper.cpp source tree's script:
+#   models/download-vad-model.cmd silero-v6.2.0 <models_path>   (.sh on POSIX)
+# or from https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin
+vad = false
+vad_model = "ggml-silero-v6.2.0.bin"
 
 [rss]
 # Absolute URL that the generated site (the local public_html directory) is

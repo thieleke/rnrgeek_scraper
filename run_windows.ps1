@@ -13,11 +13,14 @@ try {
     Set-Location -Path $BASE_PATH
 
     # --- Execution Pipeline ---
+    # Kept in sync with the five stages in docker/entrypoint.sh (see runbook §8).
     uv sync && `
     uv run download_episodes.py && `
     uv run transcribe_episodes.py episodes && `
+    uv run generate_episodes_html.py && `
     uv run generate_html_index.py episodes && `
-    uv run database_update.py
+    uv run generate_html_index.py episodes --track_by_track && `
+    uv run database_update.py episodes
 }
 finally {
     # This block runs whether the commands succeeded OR failed

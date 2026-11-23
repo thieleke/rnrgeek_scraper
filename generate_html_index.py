@@ -162,6 +162,70 @@ def _xml_escape(text: object) -> str:
     )
 
 
+# Tags allowed through into feed descriptions.  The descriptions are scraped
+# from a third-party site, so the rendering below escapes everything first and
+# then restores only these -- a blurb containing "<script>" or a stray "<" can
+# never inject markup into a subscriber's reader.
+_ALLOWED_DESC_TAGS = ("br", "p", "strong", "em")
+
+_ALLOWED_TAG_RE = re.compile(
+    r"&lt;(/?)(" + "|".join(_ALLOWED_DESC_TAGS) + r")\s*/?&gt;", re.IGNORECASE
+)
+
+# <a> is matched as a complete element -- opening tag, text and closing tag --
+# so that rejecting the tag also drops its closing half instead of leaving an
+# orphaned "</a>" behind.  The href is kept only for http/https/mailto targets,
+# so a "javascript:" URL cannot survive into a reader that renders it.  A query
+# string's "&" separators come through the escaping above as "&amp;", so they
+# are matched explicitly rather than excluded with the other "&" sequences.
+_SAFE_HREF = r"(?:https?|mailto):(?:[^\s&<>\"']|&amp;)+"
+_ANCHOR_RE = re.compile(
+    r"&lt;a\b.*?href=(?:&quot;|&apos;)?(" + _SAFE_HREF + r")(?:&quot;|&apos;)?.*?&gt;"
+    r"(.*?)&lt;/a\s*&gt;",
+    re.IGNORECASE | re.DOTALL,
+)
+
+# Anchors left over from the pass above -- an unsupported scheme, or unbalanced
+# markup -- lose their tags but keep their text, so a subscriber never sees a
+# stray "<a href=...>" rendered as literal characters.
+_LEFTOVER_ANCHOR_RE = re.compile(r"&lt;/?a\b.*?&gt;", re.IGNORECASE | re.DOTALL)
+
+_NEWLINE_RE = re.compile(r"\r?\n")
+
+
+def _html_description(text: object) -> str:
+    """Render a description as HTML markup for a CDATA-wrapped feed element.
+
+    Newlines become ``<br>`` -- the track listings in the RSS-sourced episode
+    descriptions are one entry per line, and without this every aggregator runs
+    them together into a single paragraph.  ``<a>``, ``<p>``, ``<strong>`` and
+    ``<em>`` already present in the source are preserved; an ``<a>`` with an
+    unsupported scheme keeps its link text but loses the tag, and every other
+    tag stays escaped and renders as literal text.
+    """
+    escaped = _xml_escape(text)
+
+    rendered = _ALLOWED_TAG_RE.sub(
+        lambda m: f"<{m.group(1)}{m.group(2).lower()}>", escaped
+    )
+    rendered = _ANCHOR_RE.sub(
+        lambda m: f'<a href="{m.group(1)}">{m.group(2)}</a>', rendered
+    )
+    rendered = _LEFTOVER_ANCHOR_RE.sub("", rendered)
+
+    # Any line break that survived the tag restoration is a real one.
+    return _NEWLINE_RE.sub("<br>\n", rendered)
+
+
+def _cdata(markup: str) -> str:
+    """Wrap rendered HTML in CDATA so readers receive live markup, not entities.
+
+    A literal ``]]>`` inside the text would terminate the section early, so it
+    is split across two adjacent CDATA sections -- the only escaping CDATA has.
+    """
+    return "<![CDATA[" + markup.replace("]]>", "]]]]><![CDATA[>") + "]]>"
+
+
 def _url_join(base: str, *parts: str) -> str:
     """Join path `parts` onto `base`, percent-encoding each part individually.
 
@@ -332,7 +396,9 @@ def build_rss_feed(
     lines.append(f"    <title>{_xml_escape(title)}</title>")
     if link:
         lines.append(f"    <link>{_xml_escape(link)}</link>")
-    lines.append(f"    <description>{_xml_escape(description or title)}</description>")
+    lines.append(
+        f"    <description>{_cdata(_html_description(description or title))}</description>"
+    )
     if language:
         lines.append(f"    <language>{_xml_escape(language)}</language>")
 
@@ -350,7 +416,9 @@ def build_rss_feed(
 
     if author:
         lines.append(f"    <itunes:author>{_xml_escape(author)}</itunes:author>")
-    lines.append(f"    <itunes:summary>{_xml_escape(description or title)}</itunes:summary>")
+    lines.append(
+        f"    <itunes:summary>{_cdata(_html_description(description or title))}</itunes:summary>"
+    )
     lines.append(f"    <itunes:explicit>{_xml_escape(explicit)}</itunes:explicit>")
     if category:
         lines.append(f'    <itunes:category text="{_xml_escape(category)}"/>')
@@ -380,11 +448,10 @@ def build_rss_feed(
                 f"      <pubDate>{_xml_escape(format_datetime(ep['published']))}</pubDate>"
             )
         if ep["description"]:
+            rendered_description = _cdata(_html_description(ep["description"]))
+            lines.append(f"      <description>{rendered_description}</description>")
             lines.append(
-                f"      <description>{_xml_escape(ep['description'])}</description>"
-            )
-            lines.append(
-                f"      <itunes:summary>{_xml_escape(ep['description'])}</itunes:summary>"
+                f"      <itunes:summary>{rendered_description}</itunes:summary>"
             )
         if ep["enclosure_url"]:
             enclosure_attr = f'      <enclosure url="{_xml_escape(ep["enclosure_url"])}"'
