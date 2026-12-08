@@ -121,6 +121,7 @@ code{
   color: white;
   border: none;
   border-radius: 4px;
+  font-family: inherit;
   font-weight: 600;
   font-size: 0.9rem;
   text-decoration: none;
@@ -131,6 +132,10 @@ code{
 }
 .download-button:hover{
   background: #C62D38;
+}
+.download-button:disabled{
+  opacity: 0.6;
+  cursor: wait;
 }
 .download-button svg{
   width: 1.1rem;
@@ -283,12 +288,12 @@ audio::-webkit-media-controls-pause-button{
       <source src="{{ content_url|esc }}" type="audio/mpeg">
       Your browser does not support the audio player. <a href="{{ content_url|esc }}" target="_blank" rel="noopener noreferrer">Download the episode</a>
     </audio>
-    <a class="download-button" href="{{ content_url|esc }}" download>
+    <button class="download-button" type="button" onclick="downloadEpisode(this)" data-src="{{ content_url|esc }}">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
         <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
       </svg>
       Download
-    </a>
+    </button>
   </div>
 </div>
 {% endif %}
@@ -325,6 +330,44 @@ function toggleSection(toggle) {
   const content = toggle.nextElementSibling;
   toggle.classList.toggle('active');
   content.classList.toggle('active');
+}
+
+// The audio lives on a different origin (Podbean), where the download
+// attribute is ignored by the HTML spec, so clicking a plain link would
+// navigate to (and play) the MP3 instead of saving it. Fetch the file as
+// a blob and save it through a same-origin object URL instead, which makes
+// the download attribute (and its filename) apply. Falls back to opening
+// the URL in a new tab when the fetch fails (no CORS, offline, etc.).
+function downloadEpisode(btn) {
+  var url = btn.getAttribute('data-src');
+  var original = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+    '<path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Downloading\u2026';
+  fetch(url, { mode: 'cors' })
+    .then(function(response) {
+      if (!response.ok) { throw new Error('HTTP ' + response.status); }
+      return response.blob();
+    })
+    .then(function(blob) {
+      var objectUrl = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      var filename = url.split('/').pop().split('?')[0] || 'episode.mp3';
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(objectUrl);
+    })
+    .catch(function() {
+      window.open(url, '_blank', 'noopener');
+    })
+    .finally(function() {
+      btn.disabled = false;
+      btn.innerHTML = original;
+    });
 }
 </script>
 </body>
