@@ -46,6 +46,11 @@ from common import load_config
 _RSS_CFG = load_config("rss")
 _RSS_TITLE = _RSS_CFG.get("title", "The Rock and Roll Geek Show")
 
+# Site-wide configuration (e.g. the GitHub repo link shown on the index page);
+# defaults may be overridden in config.toml.
+_SITE_CFG = load_config("site")
+_GITHUB_URL_DEFAULT = "https://github.com/thieleke/rnrgeek_scraper"
+
 
 def _esc(value) -> Markup:
     """Escape with `html.escape`, which is what this page used before Jinja.
@@ -475,6 +480,7 @@ def build_html(
     output_filename: str = "index.html",
     rss_link: Optional[str] = None,
     rss_title: Optional[str] = None,
+    github_url: Optional[str] = None,
 ) -> str:
     """Return the full HTML string."""
     # Convert entries to list if it's an iterator
@@ -499,6 +505,7 @@ def build_html(
         rss_link=rss_link,
         rss_title=rss_title or title,
         entries=prepared_entries,
+        github_url=github_url or _SITE_CFG.get("github_url", _GITHUB_URL_DEFAULT),
     )
 
 

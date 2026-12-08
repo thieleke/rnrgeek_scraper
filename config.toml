@@ -2,6 +2,11 @@
 # Every key is optional; scripts fall back to built-in defaults (the values
 # shown here) when a key or this whole file is missing.
 
+[site]
+# URL the GitHub icon in the upper-right corner of the episode list page
+# links to.
+github_url = "https://github.com/thieleke/rnrgeek_scraper"
+
 [download]
 # Podbean host triggers the HTML-scraping workflow; any other host is parsed as RSS.
 base_url = "https://www.americanheartbreak.com/rnrgeekwp/feed/"

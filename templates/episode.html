@@ -103,6 +103,41 @@ code{
   background: var(--code-bg);
   border-radius: 4px;
 }
+.audio-player-wrapper{
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.audio-player-wrapper audio{
+  flex: 1;
+  min-width: 0;
+}
+.download-button{
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 1rem;
+  background: var(--accent);
+  color: white;
+  border: none;
+  border-radius: 4px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.download-button:hover{
+  background: #C62D38;
+}
+.download-button svg{
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: white;
+  flex-shrink: 0;
+}
 .audio-player-label{
   font-weight: 700;
   font-size: 0.95rem;
@@ -243,10 +278,18 @@ audio::-webkit-media-controls-pause-button{
       <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
     </svg>
   </div>
-  <audio controls preload="metadata">
-    <source src="{{ content_url|esc }}" type="audio/mpeg">
-    Your browser does not support the audio player. <a href="{{ content_url|esc }}" target="_blank" rel="noopener noreferrer">Download the episode</a>
-  </audio>
+  <div class="audio-player-wrapper">
+    <audio controls preload="metadata">
+      <source src="{{ content_url|esc }}" type="audio/mpeg">
+      Your browser does not support the audio player. <a href="{{ content_url|esc }}" target="_blank" rel="noopener noreferrer">Download the episode</a>
+    </audio>
+    <a class="download-button" href="{{ content_url|esc }}" download>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+      </svg>
+      Download
+    </a>
+  </div>
 </div>
 {% endif %}
 {% if description_html %}
