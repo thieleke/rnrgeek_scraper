@@ -20,8 +20,17 @@ import re
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
 
+try:
+    from common import get_logger
+
+    logger = get_logger(__name__, "database_update.log")
+except ImportError:
+    # Allow running without common.py (e.g. standalone usage)
+    import logging
+
+    logging.basicConfig(level=logging.INFO)
+    logger = logging.getLogger(__name__)
 
 # Regex to strip SRT-style timestamp lines like [00:00:00.000 --> 00:00:17.720]
 _TIMESTAMP_RE = re.compile(r"^\s*\[\d{2}:\d{2}:\d{2}\.\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}\.\d{3}\]\s*")
@@ -46,9 +55,9 @@ def strip_timestamps(text: str) -> str:
     return " ".join(cleaned_lines)
 
 
-def read_text_files(episode_dir: Path) -> List[str]:
+def read_text_files(episode_dir: Path) -> list[str]:
     """Read all .txt files in an episode directory and return cleaned text parts."""
-    texts: List[str] = []
+    texts: list[str] = []
     txt_files = sorted(f for f in episode_dir.iterdir() if f.suffix == ".txt" and f.is_file())
     for txt_file in txt_files:
         try:
@@ -57,11 +66,11 @@ def read_text_files(episode_dir: Path) -> List[str]:
             if cleaned.strip():
                 texts.append(cleaned.strip())
         except Exception as e:
-            sys.stderr.write(f"Warning: Could not read {txt_file}: {e}\n")
+            logger.warning(f"Could not read {txt_file}: {e}")
     return texts
 
 
-def read_keywords(episode_dir: Path) -> Optional[str]:
+def read_keywords(episode_dir: Path) -> str | None:
     """Read keywords.json and return a space-separated string of keywords."""
     keywords_path = episode_dir / "keywords.json"
     if not keywords_path.is_file():
@@ -72,7 +81,7 @@ def read_keywords(episode_dir: Path) -> Optional[str]:
         if isinstance(data, list):
             return " ".join(str(k) for k in data)
     except Exception as e:
-        sys.stderr.write(f"Warning: Could not read {keywords_path}: {e}\n")
+        logger.warning(f"Could not read {keywords_path}: {e}")
     return None
 
 
@@ -87,7 +96,7 @@ def read_summary(episode_dir: Path) -> str:
     try:
         raw = summary_path.read_text(encoding="utf-8", errors="replace")
     except Exception as e:
-        sys.stderr.write(f"Warning: Could not read {summary_path}: {e}\n")
+        logger.warning(f"Could not read {summary_path}: {e}")
         return ""
     return " ".join(_MARKDOWN_RE.sub(" ", raw).split())
 
@@ -131,7 +140,7 @@ def insert_episode(conn: sqlite3.Connection, episode_id: str, keywords: str, sum
     """Insert a single episode into the FTS5 table."""
     conn.execute(
         "INSERT INTO episodes_fts (episode_id, keywords, summary, text) VALUES (?, ?, ?, ?)",
-        (episode_id, keywords, summary, text)
+        (episode_id, keywords, summary, text),
     )
 
 
@@ -154,20 +163,15 @@ def export_to_json(
     except ValueError:
         rel_base = str(episodes_dir)
 
-    episodes: List[Dict[str, str]] = []
-    for (episode_id, keywords, summary, text) in cursor.fetchall():
+    episodes: list[dict[str, str]] = []
+    for episode_id, keywords, summary, text in cursor.fetchall():
         href = os.path.join(rel_base, episode_id, "episode.html").replace("\\", "/")
         # Keywords and the short AI summary are exported in full (tiny, high
         # signal); only the transcript is capped. The summary leads so it stays
         # within reach and yields clean snippets.
         transcript = (text or "")[:max_text_chars]
         combined_text = " ".join(p for p in (summary, transcript) if p)
-        episodes.append({
-            "id": episode_id,
-            "href": href,
-            "kw": keywords or "",
-            "text": combined_text
-        })
+        episodes.append({"id": episode_id, "href": href, "kw": keywords or "", "text": combined_text})
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as f:
@@ -177,79 +181,75 @@ def export_to_json(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Build FTS5 search index from episode transcripts and export to JSON."
-    )
+    parser = argparse.ArgumentParser(description="Build FTS5 search index from episode transcripts and export to JSON.")
     parser.add_argument(
         "episodes_dir",
         nargs="?",
         type=Path,
         default=Path("./episodes"),
-        help="Path to the episodes directory (default: ./episodes)"
+        help="Path to the episodes directory (default: ./episodes)",
     )
     parser.add_argument(
         "-o",
         "--output",
         type=Path,
         default=Path("./public_html/episodes_search.json"),
-        help="Output JSON file path (default: ./public_html/episodes_search.json)"
+        help="Output JSON file path (default: ./public_html/episodes_search.json)",
     )
     parser.add_argument(
         "--db",
         type=Path,
         default=Path("./episodes_fts.db"),
-        help="SQLite database file path (default: ./episodes_fts.db)"
+        help="SQLite database file path (default: ./episodes_fts.db)",
     )
     parser.add_argument(
         "--max-text-chars",
         type=int,
         default=DEFAULT_MAX_TEXT_CHARS,
-        help=f"Max transcript characters per episode in the JSON (default: {DEFAULT_MAX_TEXT_CHARS}; keywords are never truncated)"
+        help=f"Max transcript characters per episode in the JSON (default: {DEFAULT_MAX_TEXT_CHARS}; keywords are never truncated)",
     )
     args = parser.parse_args()
 
     episodes_dir = args.episodes_dir
     if not episodes_dir.is_dir():
-        sys.stderr.write(f"Error: {episodes_dir} is not a directory.\n")
+        logger.error(f"{episodes_dir} is not a directory.")
         sys.exit(1)
 
     # Discover episode directories
     try:
         episode_dirs = sorted(
-            name
-            for name in os.listdir(episodes_dir)
-            if not name.startswith(".") and (episodes_dir / name).is_dir()
+            name for name in os.listdir(episodes_dir) if not name.startswith(".") and (episodes_dir / name).is_dir()
         )
     except PermissionError:
-        sys.stderr.write(f"Permission denied while reading: {episodes_dir}\n")
+        logger.error(f"Permission denied while reading: {episodes_dir}")
         sys.exit(1)
 
     if not episode_dirs:
-        print("Warning: No episode directories found.")
+        logger.warning("No episode directories found.")
         return
 
-    print(f"Found {len(episode_dirs)} episode directories.")
+    logger.info(f"Found {len(episode_dirs)} episode directories.")
 
     # Create FTS5 database
-    print(f"Creating FTS5 database at {args.db}...")
+    logger.info(f"Creating FTS5 database at {args.db}...")
     conn = create_fts5_database(args.db)
 
     # Insert episodes
-    print("Indexing episodes...")
+    logger.info("Indexing episodes...")
     for i, ep_name in enumerate(episode_dirs, 1):
         ep_dir = episodes_dir / ep_name
         keywords, summary, text = build_episode_text(ep_dir)
         if keywords.strip() or summary.strip() or text.strip():
             insert_episode(conn, ep_name, keywords, summary, text)
         if i % 50 == 0:
-            print(f"  Indexed {i}/{len(episode_dirs)} episodes...")
+            logger.info(f"  Indexed {i}/{len(episode_dirs)} episodes...")
 
     conn.commit()
 
     # Export to JSON
-    print(f"Exporting search index to {args.output}...")
+    logger.info(f"Exporting search index to {args.output}...")
     count = export_to_json(conn, episodes_dir, args.output, args.max_text_chars)
-    print(f"Done. Exported {count} episodes to {args.output}")
+    logger.info(f"Done. Exported {count} episodes to {args.output}")
 
     conn.close()
 

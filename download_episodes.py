@@ -65,7 +65,7 @@ from bs4 import BeautifulSoup
 
 from common import get_logger, load_config
 
-logger = get_logger(__name__, 'output.log')
+logger = get_logger(__name__, "output.log")
 
 # Podcast page download configuration - defaults may be overridden in config.toml
 _download_cfg = load_config("download")
@@ -88,13 +88,13 @@ CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}"
 
 # Episode link extraction configuration
 DEFAULT_INPUT_DIR = pathlib.Path("./output_podbean")
-FILE_TEMPLATE = "page{num:03}.html"   # e.g. page001.html, page002.html
+FILE_TEMPLATE = "page{num:03}.html"  # e.g. page001.html, page002.html
 
 # Episode download configuration
-INPUT_JSON   = pathlib.Path("episode_links.json")  # list of page URLs
-OUTPUT_ROOT  = pathlib.Path("episodes")            # top-level folder
+INPUT_JSON = pathlib.Path("episode_links.json")  # list of page URLs
+OUTPUT_ROOT = pathlib.Path("episodes")  # top-level folder
 DELAY_IN_SEC = _download_cfg.get("episode_delay_sec", 0.5)  # pause between episode downloads
-HTTP_TIMEOUT = 30                                  # timeout for HTTP requests in seconds
+HTTP_TIMEOUT = 30  # timeout for HTTP requests in seconds
 
 # User-Agent pool - randomize to avoid detection
 USER_AGENTS = [
@@ -117,7 +117,7 @@ USER_AGENTS = [
     # Opera on Windows
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 OPR/106.0.0.0",
     # Brave on Windows
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Brave/120.0.0.0"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Brave/120.0.0.0",
 ]
 
 
@@ -228,9 +228,7 @@ def collect_episode_urls(input_dir: pathlib.Path, output_file: pathlib.Path) -> 
 # Windows refuses these device names for a file or directory, with or without
 # an extension, even though POSIX allows them.
 _WINDOWS_RESERVED_NAMES = frozenset(
-    ["CON", "PRN", "AUX", "NUL"]
-    + [f"COM{i}" for i in range(10)]
-    + [f"LPT{i}" for i in range(10)]
+    ["CON", "PRN", "AUX", "NUL"] + [f"COM{i}" for i in range(10)] + [f"LPT{i}" for i in range(10)]
 )
 
 
@@ -248,13 +246,14 @@ def sanitize_name(name: str, max_length: int = 250) -> str:
     and no leading or trailing dot or space.
     """
     import unicodedata
+
     name = name.strip()
     # Normalize unicode to NFKD and encode to ASCII, ignoring non-ASCII
-    name = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode('ascii')
+    name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     # Replace any character not safe for filenames with underscore.  Both path
     # separators are in there: a title like "AC/DC Show Review" used to survive
     # as-is and turn the episode folder into a nested directory.
-    name = re.sub(r'[^A-Za-z0-9_\- ]+', "_", name)
+    name = re.sub(r"[^A-Za-z0-9_\- ]+", "_", name)
     # Collapse multiple spaces or underscores into a single space
     name = re.sub(r"[_\s]+", " ", name)
     name = name.strip() or "episode"
@@ -288,7 +287,7 @@ def filename_from_contenturl(url: str, max_length: int = 250) -> str:
     available_length = max_length - len(ext)
 
     # Sanitize the stem without length limit first, then truncate
-    safe_stem = sanitize_name(stem, max_length=available_length).replace(' ', '_').strip()
+    safe_stem = sanitize_name(stem, max_length=available_length).replace(" ", "_").strip()
 
     # Build the final filename
     result = f"{safe_stem}{ext}"
@@ -324,11 +323,7 @@ def episode_already_exists(episode_dir: pathlib.Path) -> bool:
 
     # Check for at least one audio/video file
     audio_extensions = {".mp3", ".m4a", ".mp4", ".wav", ".ogg", ".flac", ".aac", ".webm", ".mov", ".avi"}
-    has_audio = any(
-        f.suffix.lower() in audio_extensions
-        for f in episode_dir.iterdir()
-        if f.is_file()
-    )
+    has_audio = any(f.suffix.lower() in audio_extensions for f in episode_dir.iterdir() if f.is_file())
 
     return has_audio
 
@@ -393,9 +388,9 @@ def process_episode(page_url: str, root_dir: pathlib.Path) -> None:
         return
 
     # 3. Pull fields we care about
-    name         = (data.get("name") or "").strip()
-    description  = (data.get("description") or "").strip()
-    content_url  = data.get("associatedMedia", {}).get("contentUrl")
+    name = (data.get("name") or "").strip()
+    description = (data.get("description") or "").strip()
+    content_url = data.get("associatedMedia", {}).get("contentUrl")
     date_publish = data.get("datePublished")
 
     # Replace empty description with "No Description"
@@ -408,8 +403,8 @@ def process_episode(page_url: str, root_dir: pathlib.Path) -> None:
 
     # 4. Folder name (date + safe episode name)
     raw_folder_name = f"{date_publish} - {name}"
-    folder_name     = sanitize_name(raw_folder_name)
-    episode_dir     = root_dir / folder_name
+    folder_name = sanitize_name(raw_folder_name)
+    episode_dir = root_dir / folder_name
 
     # Check if episode already exists with all required files
     if episode_already_exists(episode_dir):
@@ -437,7 +432,7 @@ def process_episode(page_url: str, root_dir: pathlib.Path) -> None:
         logger.warning(f"Could not write description to {desc_file}: {exc}")
 
     # 7. Download media using the original filename from contentUrl
-    mp3_name   = filename_from_contenturl(content_url)
+    mp3_name = filename_from_contenturl(content_url)
     media_file = episode_dir / mp3_name
 
     try:
@@ -516,12 +511,12 @@ def existing_episode_for_date(root_dir: pathlib.Path, date_published: str) -> pa
 
 def process_rss_item(item: ET.Element, root_dir: pathlib.Path) -> None:
     """Save description.txt, metadata.json, and the enclosure audio for one feed <item>."""
-    title    = html.unescape((item.findtext("title") or "").strip())
-    link     = (item.findtext("link") or "").strip()
-    guid     = (item.findtext("guid") or "").strip()
-    pub_raw  = (item.findtext("pubDate") or "").strip()
+    title = html.unescape((item.findtext("title") or "").strip())
+    link = (item.findtext("link") or "").strip()
+    guid = (item.findtext("guid") or "").strip()
+    pub_raw = (item.findtext("pubDate") or "").strip()
 
-    enclosure   = item.find("enclosure")
+    enclosure = item.find("enclosure")
     content_url = enclosure.get("url") if enclosure is not None else None
 
     # Prefer the full <content:encoded> body; fall back to the (often truncated)
@@ -592,8 +587,9 @@ def process_rss_item(item: ET.Element, root_dir: pathlib.Path) -> None:
         logger.exception(f"Media download failed for {content_url}: {exc}")
 
 
-def download_rss_episodes(feed_url: str, root_dir: pathlib.Path, delay: float = DELAY_IN_SEC,
-                          max_episodes: int = MAX_RSS_EPISODES) -> None:
+def download_rss_episodes(
+    feed_url: str, root_dir: pathlib.Path, delay: float = DELAY_IN_SEC, max_episodes: int = MAX_RSS_EPISODES
+) -> None:
     """
     Fetch the RSS feed at *feed_url*, then save up to *max_episodes* <item>s as
     episode folders. Items are taken in feed order (newest first); a non-positive
@@ -627,9 +623,9 @@ def download_rss_episodes(feed_url: str, root_dir: pathlib.Path, delay: float = 
     root_dir.mkdir(parents=True, exist_ok=True)
 
     for i, item in enumerate(items, start=1):
-        logger.info(f"{'='*70}")
+        logger.info(f"{'=' * 70}")
         logger.info(f"Episode {i}/{len(items)}")
-        logger.info(f"{'='*70}")
+        logger.info(f"{'=' * 70}")
         process_rss_item(item, root_dir)
         if delay > 0:
             time.sleep(delay)
@@ -732,10 +728,18 @@ def main() -> None:
     downloaded_urls = get_downloaded_urls(OUTPUT_ROOT)
 
     # Create a dictionary mapping the unique ID to the correct canonical URL
-    url_map = {re.search(r'dir-[a-z0-9]+-[a-z0-9]+', url).group(0): url for url in urls if re.search(r'dir-[a-z0-9]+-[a-z0-9]+', url)}
+    url_map = {
+        re.search(r"dir-[a-z0-9]+-[a-z0-9]+", url).group(0): url
+        for url in urls
+        if re.search(r"dir-[a-z0-9]+-[a-z0-9]+", url)
+    }
 
     # Get the set of IDs that have already been downloaded
-    downloaded_ids = {re.search(r'dir-[a-z0-9]+-[a-z0-9]+', url).group(0) for url in downloaded_urls if re.search(r'dir-[a-z0-9]+-[a-z0-9]+', url)}
+    downloaded_ids = {
+        re.search(r"dir-[a-z0-9]+-[a-z0-9]+", url).group(0)
+        for url in downloaded_urls
+        if re.search(r"dir-[a-z0-9]+-[a-z0-9]+", url)
+    }
 
     # Determine the IDs of episodes that need to be processed
     ids_to_process = set(url_map.keys()) - downloaded_ids
@@ -760,9 +764,9 @@ def main() -> None:
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
 
     for i, url in enumerate(urls_to_process, start=1):
-        logger.info(f"{'='*70}")
+        logger.info(f"{'=' * 70}")
         logger.info(f"Episode {i}/{len(urls_to_process)}")
-        logger.info(f"{'='*70}")
+        logger.info(f"{'=' * 70}")
         process_episode(url, OUTPUT_ROOT)
         time.sleep(DELAY_IN_SEC)
 

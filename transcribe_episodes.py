@@ -23,16 +23,15 @@ import shutil
 import subprocess
 import sys
 import time
-import requests
-
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import requests
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
 from common import detect_ai_transcription_stutter_error, get_logger, load_config
 
-logger = get_logger(__name__, 'transcribe_output.log')
+logger = get_logger(__name__, "transcribe_output.log")
 
 # Configuration - defaults may be overridden in config.toml (or environment
 # variables, see ENV_OVERRIDES in common.py)
@@ -130,7 +129,9 @@ OPENAI_API_URL = _llm_cfg.get("api_url", "http://10.0.0.1:1234/v1/chat/completio
 OPENAI_API_KEY = _llm_cfg.get("api_key", "")  # Some servers require this, even if it's a placeholder
 OPENAI_MODEL = _llm_cfg.get("model", "gemma4-26b-q4-qat-mtp")  # Model name (often ignored by local servers)
 OPENAI_MAX_TOKENS = _llm_cfg.get("max_tokens", 65535 * 4)  # Maximum tokens for the summary response
-OPENAI_TEMPERATURE = _llm_cfg.get("temperature", 0.5)  # Temperature for response generation (0.0 = deterministic, 1.0 = creative)
+OPENAI_TEMPERATURE = _llm_cfg.get(
+    "temperature", 0.5
+)  # Temperature for response generation (0.0 = deterministic, 1.0 = creative)
 
 # Audio/video file extensions to process
 MEDIA_EXTENSIONS = {".mp3", ".m4a", ".mp4", ".wav", ".ogg", ".flac", ".aac", ".webm", ".mov", ".avi", ".m4v"}
@@ -144,12 +145,14 @@ def escape_html(text) -> Markup:
     escaper for episode.html rather than Jinja's (which emits &#34; and &#39;).
     Returning Markup keeps autoescape from escaping the result a second time.
     """
-    return Markup(str(text)
-                  .replace('&', '&amp;')
-                  .replace('<', '&lt;')
-                  .replace('>', '&gt;')
-                  .replace('"', '&quot;')
-                  .replace("'", '&#39;'))
+    return Markup(
+        str(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#39;")
+    )
 
 
 # Jinja2 environment for episode.html.  trim_blocks/lstrip_blocks let the block
@@ -167,10 +170,10 @@ _template_env.filters["esc"] = escape_html
 def find_media_file(episode_dir: pathlib.Path) -> pathlib.Path | None:
     """
     Find the first audio/video file in the episode directory.
-    
+
     Args:
         episode_dir: Path to the episode directory
-        
+
     Returns:
         Path to the media file, or None if not found
     """
@@ -183,14 +186,14 @@ def find_media_file(episode_dir: pathlib.Path) -> pathlib.Path | None:
 def transcription_exists(media_file: pathlib.Path) -> bool:
     """
     Check if a transcription file already exists for the given media file.
-    
+
     Args:
         media_file: Path to the media file
-        
+
     Returns:
         True if transcription exists, False otherwise
     """
-    transcript_file = media_file.parent / (media_file.stem + '.txt')
+    transcript_file = media_file.parent / (media_file.stem + ".txt")
     return transcript_file.exists() and transcript_file.stat().st_size > 0
 
 
@@ -223,7 +226,7 @@ def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_AP
 
     try:
         # Read the transcript
-        with open(transcript_file, 'r', encoding='utf-8') as f:
+        with open(transcript_file, encoding="utf-8") as f:
             transcript_content = f.read()
 
         if not transcript_content.strip():
@@ -257,12 +260,9 @@ def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_AP
 
         payload = {
             "model": OPENAI_MODEL,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
+            "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
             "max_tokens": OPENAI_MAX_TOKENS,
-            "temperature": OPENAI_TEMPERATURE
+            "temperature": OPENAI_TEMPERATURE,
         }
 
         logger.info(f"Sending request to LLM API at {api_url}")
@@ -272,7 +272,7 @@ def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_AP
             api_url,
             headers=headers,
             json=payload,
-            timeout=900  # 15 minute timeout for long transcripts
+            timeout=900,  # 15 minute timeout for long transcripts
         )
 
         response.raise_for_status()
@@ -289,7 +289,7 @@ def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_AP
             return False
 
         # Write the summary to file
-        with open(summary_file, 'w', encoding='utf-8') as f:
+        with open(summary_file, "w", encoding="utf-8") as f:
             f.write(summary)
 
         logger.info(f"SUCCESS - AI summary saved to: {summary_file.name}")
@@ -300,7 +300,9 @@ def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_AP
         raise
     except requests.exceptions.RequestException as exc:
         logger.error(f"FAILED - API request error for {transcript_file.name}: {exc}")
-        logger.info("TIP - LLM unavailable. Transcription saved; run again for a second pass to generate the AI summary.")
+        logger.info(
+            "TIP - LLM unavailable. Transcription saved; run again for a second pass to generate the AI summary."
+        )
         return False
     except json.JSONDecodeError as exc:
         logger.error(f"FAILED - Invalid JSON response for {transcript_file.name}: {exc}")
@@ -313,21 +315,21 @@ def ai_summarize_episode(transcript_file: pathlib.Path, api_url: str = OPENAI_AP
 def transcribe_file(media_file: pathlib.Path) -> bool:
     """
     Transcribe a media file using whisper-cli.exe.
-    
+
     Args:
         media_file: Path to the media file to transcribe
-        
+
     Returns:
         True if transcription succeeded, False otherwise
     """
-    output_file = media_file.with_suffix('.txt')
+    output_file = media_file.with_suffix(".txt")
     temp_wav_file = None
 
     # Check if transcription already exists
     if transcription_exists(media_file):
         logger.info(f"SKIP - Transcription already exists: {output_file.name}")
         return True
-    
+
     logger.info(f"Transcribing: {media_file.name}")
 
     if media_file.suffix in VIDEO_EXTENSIONS:
@@ -336,22 +338,20 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
         # .\ffmpeg.exe -i "T:\2007-01-03 - RnR Geek Video- American Heartbreak in Japan\rockandrollgeek-44156-01-03-2007.mp4" -ar 16000 -ac 1 -c:a pcm_s16le output.wav
         cmd = [
             str(FFMPEG_EXECUTABLE),
-            "-i", str(media_file),
-            "-ar",    "16000",
-            "-ac",    "1",
-            "-c:a",   "pcm_s16le",
-            temp_wav_file
+            "-i",
+            str(media_file),
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            temp_wav_file,
         ]
 
         try:
             logger.info(f"Extracting audio from media file {media_file} using ffmpeg...")
-            result = subprocess.run(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding='utf-8'
-            )
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
             if result.returncode != 0:
                 logger.error(f"FAILED - ffmpeg returned error code {result.returncode} while extracting audio")
                 if result.stderr:
@@ -375,22 +375,16 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
 
     try:
         # Run whisper-cli and capture output
-        with open(output_file, 'w', encoding='utf-8') as outf:
-            result = subprocess.run(
-                cmd,
-                stdout=outf,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding='utf-8'
-            )
-        
+        with open(output_file, "w", encoding="utf-8") as outf:
+            result = subprocess.run(cmd, stdout=outf, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+
         if result.returncode == 0:
             # Flag (but keep) transcripts that look like whisper stutter loops;
             # detect_transcript_errors.py can be used to find them again later.
             if detect_ai_transcription_stutter_error(output_file, max_duplicate_lines=75, logger=logger):
                 logger.error(f"FAILED - Detected excessive duplicate lines in transcription for {media_file.name}")
-                #output_file.unlink()  # Remove faulty transcription
-                #return False
+                # output_file.unlink()  # Remove faulty transcription
+                # return False
 
             logger.info(f"SUCCESS - Transcription saved to: {output_file.name}")
             return True
@@ -402,7 +396,7 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
             if output_file.exists():
                 output_file.unlink()
             return False
-            
+
     except KeyboardInterrupt:
         logger.warning(f"Interrupted by user while transcribing {media_file.name}")
         # Remove the output file if it was created
@@ -411,7 +405,7 @@ def transcribe_file(media_file: pathlib.Path) -> bool:
         raise
     except FileNotFoundError:
         logger.error(f"ERROR - Executable not found: {cmd[0]}")
-        logger.error(f"Please update WHISPER_PATH in the script configuration")
+        logger.error("Please update WHISPER_PATH in the script configuration")
         return False
     except Exception as exc:
         logger.exception(f"ERROR - Failed to transcribe {media_file.name}: {exc}")
@@ -449,7 +443,9 @@ def parse_keywords_response(raw: str) -> list[str] | None:
     return [str(k) for k in data]
 
 
-def generate_episode_keywords(episode_dir: pathlib.Path, api_url: str = OPENAI_API_URL, api_key: str = "", model: str = "local-model") -> bool:
+def generate_episode_keywords(
+    episode_dir: pathlib.Path, api_url: str = OPENAI_API_URL, api_key: str = "", model: str = "local-model"
+) -> bool:
     """
     Generate a JSON keyword list for an episode based on its description and AI summary.
 
@@ -479,9 +475,9 @@ def generate_episode_keywords(episode_dir: pathlib.Path, api_url: str = OPENAI_A
         return False
 
     try:
-        with open(description_file, 'r', encoding='utf-8', errors='replace') as f:
+        with open(description_file, encoding="utf-8", errors="replace") as f:
             description = f.read()
-    except (OSError, IOError) as exc:
+    except OSError as exc:
         logger.error(f"Error reading description from {episode_dir.name}: {exc}")
         return False
 
@@ -490,9 +486,9 @@ def generate_episode_keywords(episode_dir: pathlib.Path, api_url: str = OPENAI_A
     summary = ""
     if summary_file.exists():
         try:
-            with open(summary_file, 'r', encoding='utf-8', errors='replace') as f:
+            with open(summary_file, encoding="utf-8", errors="replace") as f:
                 summary = f.read()
-        except (OSError, IOError) as exc:
+        except OSError as exc:
             logger.warning(f"Error reading AI summary from {episode_dir.name}: {exc}")
 
     # Build the context string
@@ -528,22 +524,16 @@ Show Summary:
 
     payload = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": context}
-        ],
+        "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": context}],
         "max_tokens": 65535,
-        "temperature": 0.3
+        "temperature": 0.3,
     }
 
     payload = {
         "model": OPENAI_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": context}
-        ],
+        "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": context}],
         "max_tokens": OPENAI_MAX_TOKENS,
-        "temperature": OPENAI_TEMPERATURE
+        "temperature": OPENAI_TEMPERATURE,
     }
 
     logger.info(f"Generating JSON keyword list to {keywords_file.name}")
@@ -554,7 +544,7 @@ Show Summary:
             api_url,
             headers=headers,
             json=payload,
-            timeout=(30, 900)  # (connection timeout, read timeout)
+            timeout=(30, 900),  # (connection timeout, read timeout)
         )
 
         response.raise_for_status()
@@ -575,10 +565,12 @@ Show Summary:
         # file means the next run retries.
         keyword_list = parse_keywords_response(keywords)
         if keyword_list is None:
-            logger.error(f"FAILED - LLM keyword response for {episode_dir.name} is not a JSON array; not writing {keywords_file.name}")
+            logger.error(
+                f"FAILED - LLM keyword response for {episode_dir.name} is not a JSON array; not writing {keywords_file.name}"
+            )
             return False
 
-        with open(keywords_file, 'w', encoding='utf-8') as f:
+        with open(keywords_file, "w", encoding="utf-8") as f:
             json.dump(keyword_list, f, ensure_ascii=False, indent=2)
 
         logger.info(f"SUCCESS - Keywords saved: {len(keyword_list)} keywords to {keywords_file.name}")
@@ -616,7 +608,7 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
     html_file = episode_dir / "episode.html"
 
     # Skip if HTML already exists
-    #if html_file.exists() and html_file.stat().st_size > 0:
+    # if html_file.exists() and html_file.stat().st_size > 0:
     #    logger.info(f"SKIP - HTML already exists: {html_file.name}")
     #    return True
 
@@ -627,9 +619,9 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
         return False
 
     try:
-        with open(metadata_file, 'r', encoding='utf-8', errors='replace') as f:
+        with open(metadata_file, encoding="utf-8", errors="replace") as f:
             metadata = json.load(f)
-    except (OSError, IOError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError) as exc:
         logger.error(f"Error reading metadata from {episode_dir.name}: {exc}")
         return False
 
@@ -648,9 +640,9 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
     description = ""
     if description_file.exists():
         try:
-            with open(description_file, 'r', encoding='utf-8', errors='replace') as f:
+            with open(description_file, encoding="utf-8", errors="replace") as f:
                 description = f.read()
-        except (OSError, IOError) as exc:
+        except OSError as exc:
             logger.warning(f"Error reading description from {episode_dir.name}: {exc}")
 
     # Read keywords.json
@@ -658,9 +650,9 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
     keywords = ""
     if keywords_file.exists():
         try:
-            with open(keywords_file, 'r', encoding='utf-8', errors='replace') as f:
+            with open(keywords_file, encoding="utf-8", errors="replace") as f:
                 keywords = f.read()
-        except (OSError, IOError) as exc:
+        except OSError as exc:
             logger.warning(f"Error reading keywords.json from {episode_dir.name}: {exc}")
 
     # Read ai_show_summary.md (optional)
@@ -668,9 +660,9 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
     summary = ""
     if summary_file.exists():
         try:
-            with open(summary_file, 'r', encoding='utf-8', errors='replace') as f:
+            with open(summary_file, encoding="utf-8", errors="replace") as f:
                 summary = f.read()
-        except (OSError, IOError) as exc:
+        except OSError as exc:
             logger.warning(f"Error reading AI summary from {episode_dir.name}: {exc}")
 
     # Create the page title
@@ -685,12 +677,12 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
         try:
             # Use pandoc to convert markdown to HTML
             result = subprocess.run(
-                ['pandoc', '-f', 'markdown', '-t', 'html'],
+                ["pandoc", "-f", "markdown", "-t", "html"],
                 input=markdown_text,
                 capture_output=True,
                 text=True,
-                encoding='utf-8',
-                timeout=30
+                encoding="utf-8",
+                timeout=30,
             )
 
             if result.returncode == 0:
@@ -715,7 +707,7 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
     # markup, or Markup.replace() would escape the <br> right back out.
     description_html = ""
     if description:
-        description_html = escape_html(description).replace('\n', Markup('<br>\n'))
+        description_html = escape_html(description).replace("\n", Markup("<br>\n"))
 
     summary_html = markdown_to_html_pandoc(summary) if summary else ""
 
@@ -726,14 +718,14 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
     # Find the media file to get its basename
     for file in episode_dir.iterdir():
         if file.is_file() and file.suffix.lower() in MEDIA_EXTENSIONS:
-            transcript_file = file.with_suffix('.txt')
+            transcript_file = file.with_suffix(".txt")
             break
 
     if transcript_file and transcript_file.exists():
         try:
-            with open(transcript_file, 'r', encoding='utf-8', errors='replace') as f:
+            with open(transcript_file, encoding="utf-8", errors="replace") as f:
                 transcript_content = f.read()
-        except (OSError, IOError) as exc:
+        except OSError as exc:
             logger.warning(f"Error reading transcript from {episode_dir.name}: {exc}")
 
     # Combine everything
@@ -747,7 +739,7 @@ def generate_episode_html(episode_dir: pathlib.Path) -> bool:
     )
 
     try:
-        with open(html_file, 'w+', encoding='utf-8') as f:
+        with open(html_file, "w+", encoding="utf-8") as f:
             f.write(html_content)
     except Exception as write_exc:
         logger.error(f"Failed to write HTML file for {episode_dir.name}: {write_exc}")
@@ -824,7 +816,9 @@ def generate_all_html(root_dir: pathlib.Path = OUTPUT_ROOT, max_workers: int = 1
     logger.info("=" * 70)
 
 
-def generate_all_keywords(root_dir: pathlib.Path = OUTPUT_ROOT, api_url: str = OPENAI_API_URL, api_key: str = "", model: str = "local-model") -> None:
+def generate_all_keywords(
+    root_dir: pathlib.Path = OUTPUT_ROOT, api_url: str = OPENAI_API_URL, api_key: str = "", model: str = "local-model"
+) -> None:
     """
     Generate keyword lists for all episodes in the root directory.
 
@@ -861,14 +855,14 @@ def generate_all_keywords(root_dir: pathlib.Path = OUTPUT_ROOT, api_url: str = O
 
     try:
         for i, episode_dir in enumerate(episode_dirs, start=1):
-            logger.info(f"{'='*70}")
+            logger.info(f"{'=' * 70}")
             logger.info(f"Processing episode {i}/{len(episode_dirs)}: {episode_dir.name}")
-            logger.info(f"{'='*70}")
+            logger.info(f"{'=' * 70}")
 
             # Check if keywords already exist
             keywords_file = episode_dir / "keywords.json"
             if keywords_file.exists() and keywords_file.stat().st_size > 0:
-                logger.info(f"SKIP - Keywords already exist")
+                logger.info("SKIP - Keywords already exist")
                 skip_count += 1
                 continue
 
@@ -907,7 +901,7 @@ def main():
         nargs="?",
         type=pathlib.Path,
         default=OUTPUT_ROOT,
-        help=f"Path to the episodes directory (default: {OUTPUT_ROOT})"
+        help=f"Path to the episodes directory (default: {OUTPUT_ROOT})",
     )
     args = parser.parse_args()
     episodes_root = args.episodes_dir
@@ -938,20 +932,21 @@ def main():
         if not executable.exists():
             logger.error(f"Executable not found: {executable}")
             logger.error("Please update WHISPER_PATH in the script configuration")
-            #sys.exit(1)
+            # sys.exit(1)
 
         if not MODEL_FILE.exists():
             logger.error(f"Model file not found: {MODEL_FILE}")
             logger.error("Please update MODELS_PATH in the script configuration")
-            #sys.exit(1)
+            # sys.exit(1)
 
         if is_parakeet_model():
             if VAD_ENABLED or WHISPER_EXTRA_ARGS:
                 logger.warning("vad and extra_args apply to whisper models only; ignored for parakeet")
         elif VAD_ENABLED and not VAD_MODEL_FILE.exists():
             logger.error(f"VAD model not found: {VAD_MODEL_FILE} - transcribing without VAD")
-            logger.error("Download it with whisper.cpp's models/download-vad-model script, "
-                         "or update [transcribe] vad_model")
+            logger.error(
+                "Download it with whisper.cpp's models/download-vad-model script, or update [transcribe] vad_model"
+            )
 
         logger.info(f"Executable: {executable}")
         logger.info(f"Model file: {MODEL_FILE}")
@@ -968,9 +963,9 @@ def main():
         logger.info(f"Found {len(episode_dirs)} episode directories")
 
         for i, episode_dir in enumerate(episode_dirs, start=1):
-            logger.info(f"{'='*70}")
+            logger.info(f"{'=' * 70}")
             logger.info(f"Processing episode {i}/{len(episode_dirs)}: {episode_dir.name}")
-            logger.info(f"{'='*70}")
+            logger.info(f"{'=' * 70}")
 
             # Find the media file
             media_file = find_media_file(episode_dir)
@@ -983,12 +978,12 @@ def main():
             logger.info(f"Media file: {media_file.name}")
 
             # Get the transcript file path
-            transcript_file = media_file.with_suffix('.txt')
+            transcript_file = media_file.with_suffix(".txt")
 
             # Check if already transcribed
             if transcription_exists(media_file):
                 skip_count += 1
-                logger.info(f"SKIP - Transcription already exists")
+                logger.info("SKIP - Transcription already exists")
             elif transcribe_file(media_file):
                 success_count += 1
             else:

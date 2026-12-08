@@ -18,19 +18,12 @@ The script will:
 - Generate a styled HTML file with all content
 """
 
-import pathlib
 import sys
 
-# Add the current directory to the path to ensure transcribe_episodes can be imported
-sys.path.append(str(pathlib.Path(__file__).parent.resolve()))
+from common import get_logger
+from transcribe_episodes import OUTPUT_ROOT, generate_all_html
 
-try:
-    from transcribe_episodes import generate_all_html, OUTPUT_ROOT
-except ImportError:
-    print("Error: Could not import from transcribe_episodes.py.")
-    print("Please ensure this script is in the same directory as transcribe_episodes.py.")
-    sys.exit(1)
-
+logger = get_logger(__name__, "generate_episodes_html.log")
 
 # --- Configuration ---
 # By default, this script uses the OUTPUT_ROOT defined in transcribe_episodes.py,
@@ -42,20 +35,22 @@ except ImportError:
 EPISODES_DIR = OUTPUT_ROOT
 
 
-if __name__ == "__main__":
-    print("Starting HTML generation for all episodes...")
-    print(f"Target episodes directory: {EPISODES_DIR.resolve()}")
-    print("-" * 70)
+def main() -> None:
+    logger.info("Starting HTML generation for all episodes...")
+    logger.info(f"Target episodes directory: {EPISODES_DIR.resolve()}")
 
     if not EPISODES_DIR.exists():
-        print(f"Error: Episodes directory not found at '{EPISODES_DIR.resolve()}'")
-        print("Please check the EPISODES_DIR path in this script or OUTPUT_ROOT in transcribe_episodes.py.")
+        logger.error(f"Episodes directory not found at '{EPISODES_DIR.resolve()}'")
+        logger.error("Please check the EPISODES_DIR path in this script or OUTPUT_ROOT in transcribe_episodes.py.")
         sys.exit(1)
 
     try:
         generate_all_html(root_dir=EPISODES_DIR)
-        print("\nHTML generation complete!")
-    except Exception as e:
-        print(f"\nAn unexpected error occurred: {e}")
+        logger.info("HTML generation complete!")
+    except Exception:
+        logger.exception("An unexpected error occurred.")
         sys.exit(1)
 
+
+if __name__ == "__main__":
+    main()

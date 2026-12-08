@@ -55,8 +55,7 @@ _INT_OVERRIDES: dict[str, tuple[str, str]] = {
 # Env overrides whose config value is a boolean.  Accepted spellings are in
 # _BOOL_VALUES; anything else is ignored like an unparseable int.
 _BOOL_OVERRIDES: set[str] = {"WHISPER_VAD"}
-_BOOL_VALUES = {"1": True, "true": True, "yes": True, "on": True,
-                "0": False, "false": False, "no": False, "off": False}
+_BOOL_VALUES = {"1": True, "true": True, "yes": True, "on": True, "0": False, "false": False, "no": False, "off": False}
 
 _config_cache: dict | None = None
 
@@ -113,10 +112,7 @@ def get_logger(name: str, log_file: str) -> logging.Logger:
         return logger
     logger.setLevel(logging.INFO)
 
-    formatter = logging.Formatter(
-        fmt='%(asctime)s - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    )
+    formatter = logging.Formatter(fmt="%(asctime)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
 
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.INFO)
@@ -129,7 +125,7 @@ def get_logger(name: str, log_file: str) -> logging.Logger:
         log_path = pathlib.Path(log_dir) / log_file
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    file_handler = logging.FileHandler(log_path, mode='a', encoding='utf-8')
+    file_handler = logging.FileHandler(log_path, mode="a", encoding="utf-8")
     file_handler.setLevel(logging.INFO)
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)
@@ -140,7 +136,7 @@ def get_logger(name: str, log_file: str) -> logging.Logger:
 
 
 # Skip lines with music indicators, unicode characters, or common filler words
-_RE_MUSIC = re.compile(r'music|yeah|all right|[^\x00-\x7F]', re.IGNORECASE)
+_RE_MUSIC = re.compile(r"music|yeah|all right|[^\x00-\x7F]", re.IGNORECASE)
 
 
 def detect_ai_transcription_stutter_error(
@@ -173,7 +169,7 @@ def detect_ai_transcription_stutter_error(
         return False
 
     try:
-        with open(transcript_file, 'r', encoding='utf-8') as f:
+        with open(transcript_file, encoding="utf-8") as f:
             lines = f.readlines()
 
         if not lines:

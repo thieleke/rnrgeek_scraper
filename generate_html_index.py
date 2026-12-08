@@ -29,10 +29,10 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Iterable, List, Optional, Tuple
 from urllib.parse import quote, unquote, urlsplit
 from xml.sax.saxutils import escape as _sax_escape
 
@@ -40,7 +40,6 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
 from common import load_config
-
 
 # RSS feed configuration - defaults may be overridden in config.toml
 _RSS_CFG = load_config("rss")
@@ -74,26 +73,22 @@ _template_env.filters["esc"] = _esc
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
-def list_episode_dirs(base_dir: Path) -> List[str]:
+def list_episode_dirs(base_dir: Path) -> list[str]:
     """Return a sorted list of names of all non‑hidden sub‑directories inside `base_dir`."""
     try:
         entries = os.listdir(base_dir)
-    except FileNotFoundError as exc:
+    except FileNotFoundError:
         sys.stderr.write(f"Directory not found: {base_dir}\n")
         sys.exit(1)
-    except PermissionError as exc:
+    except PermissionError:
         sys.stderr.write(f"Permission denied while reading: {base_dir}\n")
         sys.exit(1)
 
-    dirs = sorted(
-        name
-        for name in entries
-        if not name.startswith(".") and (base_dir / name).is_dir()
-    )
+    dirs = sorted(name for name in entries if not name.startswith(".") and (base_dir / name).is_dir())
     return dirs
 
 
-def _load_key_words(json_path: Path) -> Optional[List[str]]:
+def _load_key_words(json_path: Path) -> list[str] | None:
     """Load the keyword list from `json_path`, if possible.
     Returns `None` on any error (missing file, JSON error, unexpected format).
     """
@@ -106,11 +101,9 @@ def _load_key_words(json_path: Path) -> Optional[List[str]]:
     return [str(x) for x in data]
 
 
-def filter_by_keyword(
-    episode_dirs: Iterable[str], base_path: Path, keyword: str
-) -> List[str]:
+def filter_by_keyword(episode_dirs: Iterable[str], base_path: Path, keyword: str) -> list[str]:
     """Return the subset of `episode_dirs` whose `keywords.json` contains `keyword`."""
-    filtered: List[str] = []
+    filtered: list[str] = []
     for ep in episode_dirs:
         json_path = base_path / ep / "keywords.json"
         if not json_path.is_file():
@@ -121,7 +114,7 @@ def filter_by_keyword(
     return filtered
 
 
-def _load_episode_metadata(episode_dir: Path) -> Optional[dict]:
+def _load_episode_metadata(episode_dir: Path) -> dict | None:
     """Load metadata.json from an episode directory, returning None on any error."""
     meta_path = episode_dir / "metadata.json"
     if not meta_path.is_file():
@@ -153,18 +146,14 @@ _AUDIO_MIME_TYPES = {
 # Characters XML 1.0 cannot represent at all, even escaped.  Scraped WordPress
 # descriptions occasionally carry one, and a single stray byte makes the whole
 # feed unparseable for every aggregator, so they are dropped rather than escaped.
-_ILLEGAL_XML_CHARS = re.compile(
-    "[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff" + chr(0xFFFE) + chr(0xFFFF) + "]"
-)
+_ILLEGAL_XML_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff" + chr(0xFFFE) + chr(0xFFFF) + "]")
 
 _DATE_PREFIX = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 
 def _xml_escape(text: object) -> str:
     """Escape `text` for XML character data or a double-quoted attribute value."""
-    return _sax_escape(
-        _ILLEGAL_XML_CHARS.sub("", str(text)), {'"': "&quot;", "'": "&apos;"}
-    )
+    return _sax_escape(_ILLEGAL_XML_CHARS.sub("", str(text)), {'"': "&quot;", "'": "&apos;"})
 
 
 # Tags allowed through into feed descriptions.  The descriptions are scraped
@@ -173,9 +162,7 @@ def _xml_escape(text: object) -> str:
 # never inject markup into a subscriber's reader.
 _ALLOWED_DESC_TAGS = ("br", "p", "strong", "em")
 
-_ALLOWED_TAG_RE = re.compile(
-    r"&lt;(/?)(" + "|".join(_ALLOWED_DESC_TAGS) + r")\s*/?&gt;", re.IGNORECASE
-)
+_ALLOWED_TAG_RE = re.compile(r"&lt;(/?)(" + "|".join(_ALLOWED_DESC_TAGS) + r")\s*/?&gt;", re.IGNORECASE)
 
 # <a> is matched as a complete element -- opening tag, text and closing tag --
 # so that rejecting the tag also drops its closing half instead of leaving an
@@ -210,12 +197,8 @@ def _html_description(text: object) -> str:
     """
     escaped = _xml_escape(text)
 
-    rendered = _ALLOWED_TAG_RE.sub(
-        lambda m: f"<{m.group(1)}{m.group(2).lower()}>", escaped
-    )
-    rendered = _ANCHOR_RE.sub(
-        lambda m: f'<a href="{m.group(1)}">{m.group(2)}</a>', rendered
-    )
+    rendered = _ALLOWED_TAG_RE.sub(lambda m: f"<{m.group(1)}{m.group(2).lower()}>", escaped)
+    rendered = _ANCHOR_RE.sub(lambda m: f'<a href="{m.group(1)}">{m.group(2)}</a>', rendered)
     rendered = _LEFTOVER_ANCHOR_RE.sub("", rendered)
 
     # Any line break that survived the tag restoration is a real one.
@@ -242,7 +225,7 @@ def _url_join(base: str, *parts: str) -> str:
     return f"{base.rstrip('/')}/{encoded}"
 
 
-def _episode_datetime(dir_name: str) -> Optional[datetime]:
+def _episode_datetime(dir_name: str) -> datetime | None:
     """Publication date for an episode, from the ``YYYY-MM-DD`` directory prefix.
 
     The directory name is the authoritative date: `download_episodes.py` builds
@@ -258,14 +241,12 @@ def _episode_datetime(dir_name: str) -> Optional[datetime]:
     if not match:
         return None
     try:
-        return datetime.strptime(match.group(1), "%Y-%m-%d").replace(
-            tzinfo=timezone.utc
-        )
+        return datetime.strptime(match.group(1), "%Y-%m-%d").replace(tzinfo=UTC)
     except ValueError:
         return None
 
 
-def _find_audio_file(episode_dir: Path) -> Optional[Path]:
+def _find_audio_file(episode_dir: Path) -> Path | None:
     """Return the path to the first audio file found in the episode directory."""
     try:
         entries = sorted(episode_dir.iterdir())
@@ -283,7 +264,7 @@ def _enclosure_type(enclosure_url: str) -> str:
     return _AUDIO_MIME_TYPES.get(suffix, "audio/mpeg")
 
 
-def _enclosure_length(enclosure_url: str, audio_file: Optional[Path]) -> int:
+def _enclosure_length(enclosure_url: str, audio_file: Path | None) -> int:
     """Byte size to advertise for the enclosure, or 0 when it cannot be trusted.
 
     The enclosure URL normally points at Libsyn while the sized file is the
@@ -318,7 +299,7 @@ def build_rss_feed(
     episode_count: int = 40,
     site_base_url: str = "",
     feed_url: str = "",
-) -> Tuple[str, int]:
+) -> tuple[str, int]:
     """Build an RSS 2.0 podcast feed in reverse-chronological order.
 
     For each episode directory, reads ``metadata.json`` to extract the episode
@@ -384,7 +365,7 @@ def build_rss_feed(
 
     # Newest first.  Episodes whose date could not be determined sort last
     # rather than jumping to the top of the feed.
-    _NO_DATE = datetime.min.replace(tzinfo=timezone.utc)
+    _NO_DATE = datetime.min.replace(tzinfo=UTC)
     episodes.sort(key=lambda ep: (ep["published"] or _NO_DATE, ep["dir_name"]), reverse=True)
 
     # Limit to episode_count
@@ -393,17 +374,12 @@ def build_rss_feed(
     # Build RSS XML with proper indentation
     lines = []
     lines.append('<?xml version="1.0" encoding="UTF-8"?>')
-    lines.append(
-        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"'
-        f' xmlns:itunes="{ITUNES_NS}">'
-    )
+    lines.append(f'<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:itunes="{ITUNES_NS}">')
     lines.append("  <channel>")
     lines.append(f"    <title>{_xml_escape(title)}</title>")
     if link:
         lines.append(f"    <link>{_xml_escape(link)}</link>")
-    lines.append(
-        f"    <description>{_cdata(_html_description(description or title))}</description>"
-    )
+    lines.append(f"    <description>{_cdata(_html_description(description or title))}</description>")
     if language:
         lines.append(f"    <language>{_xml_escape(language)}</language>")
 
@@ -415,15 +391,11 @@ def build_rss_feed(
 
     # A self link has to be the absolute published URL; omit it if unknown.
     if feed_url:
-        lines.append(
-            f'    <atom:link href="{_xml_escape(feed_url)}" rel="self" type="application/rss+xml"/>'
-        )
+        lines.append(f'    <atom:link href="{_xml_escape(feed_url)}" rel="self" type="application/rss+xml"/>')
 
     if author:
         lines.append(f"    <itunes:author>{_xml_escape(author)}</itunes:author>")
-    lines.append(
-        f"    <itunes:summary>{_cdata(_html_description(description or title))}</itunes:summary>"
-    )
+    lines.append(f"    <itunes:summary>{_cdata(_html_description(description or title))}</itunes:summary>")
     lines.append(f"    <itunes:explicit>{_xml_escape(explicit)}</itunes:explicit>")
     if category:
         lines.append(f'    <itunes:category text="{_xml_escape(category)}"/>')
@@ -445,19 +417,13 @@ def build_rss_feed(
         if ep["guid"]:
             # The GUIDs are WordPress "?p=1234" redirect stubs rather than the
             # item link, so they must not be advertised as permalinks.
-            lines.append(
-                f'      <guid isPermaLink="false">{_xml_escape(ep["guid"])}</guid>'
-            )
+            lines.append(f'      <guid isPermaLink="false">{_xml_escape(ep["guid"])}</guid>')
         if ep["published"] is not None:
-            lines.append(
-                f"      <pubDate>{_xml_escape(format_datetime(ep['published']))}</pubDate>"
-            )
+            lines.append(f"      <pubDate>{_xml_escape(format_datetime(ep['published']))}</pubDate>")
         if ep["description"]:
             rendered_description = _cdata(_html_description(ep["description"]))
             lines.append(f"      <description>{rendered_description}</description>")
-            lines.append(
-                f"      <itunes:summary>{rendered_description}</itunes:summary>"
-            )
+            lines.append(f"      <itunes:summary>{rendered_description}</itunes:summary>")
         if ep["enclosure_url"]:
             enclosure_attr = f'      <enclosure url="{_xml_escape(ep["enclosure_url"])}"'
             if ep["enclosure_length"] > 0:
@@ -478,9 +444,9 @@ def build_html(
     *,
     title: str = "Rock and Roll Geek Show - Episode List",
     output_filename: str = "index.html",
-    rss_link: Optional[str] = None,
-    rss_title: Optional[str] = None,
-    github_url: Optional[str] = None,
+    rss_link: str | None = None,
+    rss_title: str | None = None,
+    github_url: str | None = None,
 ) -> str:
     """Return the full HTML string."""
     # Convert entries to list if it's an iterator
@@ -513,9 +479,7 @@ def build_html(
 # CLI
 # --------------------------------------------------------------------------- #
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Generate HTML index of episode directories."
-    )
+    parser = argparse.ArgumentParser(description="Generate HTML index of episode directories.")
     parser.add_argument(
         "episodes_dir",
         nargs="?",  # Make it optional: 0 or 1 argument
@@ -548,7 +512,7 @@ def main() -> None:
         "--site-base-url",
         default=_RSS_CFG.get("site_base_url", ""),
         help="Absolute URL the generated site is published under. Required for "
-        "resolvable item/enclosure links and an <atom:link rel=\"self\">; "
+        'resolvable item/enclosure links and an <atom:link rel="self">; '
         "without it, item links fall back to each episode's canonical URL.",
     )
     parser.add_argument(
@@ -568,9 +532,7 @@ def main() -> None:
 
     # 2. Optionally filter by keyword
     if args.track_by_track:
-        episode_dirs = filter_by_keyword(
-            episode_dirs, episodes_dir, "track_by_track_review"
-        )
+        episode_dirs = filter_by_keyword(episode_dirs, episodes_dir, "track_by_track_review")
         default_output = "public_html/track_by_track.html"
         # A separate feed file - sharing the default with the unfiltered run
         # would make whichever invocation runs second clobber the other's feed.
@@ -600,11 +562,7 @@ def main() -> None:
 
     # The feed's absolute public URL.  The HTML <link rel="alternate">, the
     # feed's own <atom:link rel="self"> and its item links all have to agree.
-    rss_public_url = (
-        _url_join(args.site_base_url, *rss_rel_path.split("/"))
-        if args.site_base_url
-        else ""
-    )
+    rss_public_url = _url_join(args.site_base_url, *rss_rel_path.split("/")) if args.site_base_url else ""
 
     # Link the feed from the HTML HEAD, absolute when the site URL is known.
     rss_link_for_html = None
@@ -666,14 +624,14 @@ def main() -> None:
             sys.stderr.write(
                 "Warning: no site base URL configured ([rss] site_base_url in "
                 "config.toml or --site-base-url); the feed omits <atom:link "
-                "rel=\"self\">, links to canonical episode URLs instead of the "
+                'rel="self">, links to canonical episode URLs instead of the '
                 "generated pages, and the HTML feed link stays relative.\n"
             )
 
     # 6. Summary
     count = len(episode_dirs)
     if count == 0:
-        print(f"Warning: No episodes found for the requested criteria.")
+        print("Warning: No episodes found for the requested criteria.")
     print(f"Generated {output_file} with {count} episode link{'s' if count != 1 else ''}.")
 
 

@@ -16,7 +16,7 @@ import pathlib
 
 from common import detect_ai_transcription_stutter_error, get_logger
 
-logger = get_logger(__name__, 'detect_errors.log')
+logger = get_logger(__name__, "detect_errors.log")
 
 
 def main() -> None:

@@ -268,7 +268,7 @@ audio::-webkit-media-controls-pause-button{
 </head>
 
 <body>
-<button class="back-button" onclick="if(window.history&&window.history.length>1){window.history.back()}else{var p=location.pathname.split('/');p.length=Math.max(2,p.length-3);location.href=p.join('/')+'/'}">
+<button class="back-button" type="button" id="back-button">
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
     <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
   </svg>
@@ -288,7 +288,7 @@ audio::-webkit-media-controls-pause-button{
       <source src="{{ content_url|esc }}" type="audio/mpeg">
       Your browser does not support the audio player. <a href="{{ content_url|esc }}" target="_blank" rel="noopener noreferrer">Download the episode</a>
     </audio>
-    <button class="download-button" type="button" onclick="downloadEpisode(this)" data-src="{{ content_url|esc }}">
+    <button class="download-button" type="button" data-src="{{ content_url|esc }}">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
         <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
       </svg>
@@ -301,7 +301,7 @@ audio::-webkit-media-controls-pause-button{
 
 <div class="collapsible-section">
   <h2>Description</h2>
-  <div class="collapsible-toggle active" onclick="toggleSection(this)">
+  <div class="collapsible-toggle active">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
       <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
     </svg>
@@ -326,11 +326,25 @@ audio::-webkit-media-controls-pause-button{
 {% endif %}
 
 <script>
-function toggleSection(toggle) {
-  const content = toggle.nextElementSibling;
+// Collapsible section toggle (bound via event delegation so the inline
+// onclick markup in the sections stays out of the template).
+document.addEventListener('click', (e) => {
+  const toggle = e.target.closest('.collapsible-toggle');
+  if (!toggle) return;
   toggle.classList.toggle('active');
-  content.classList.toggle('active');
-}
+  toggle.nextElementSibling.classList.toggle('active');
+});
+
+// Back button: history back when possible, otherwise strip episode path segments.
+document.getElementById('back-button').addEventListener('click', () => {
+  if (window.history && window.history.length > 1) {
+    window.history.back();
+  } else {
+    const parts = location.pathname.split('/');
+    parts.length = Math.max(2, parts.length - 3);
+    location.href = parts.join('/') + '/';
+  }
+});
 
 // The audio lives on a different origin (Podbean), where the download
 // attribute is ignored by the HTML spec, so clicking a plain link would
@@ -338,37 +352,38 @@ function toggleSection(toggle) {
 // a blob and save it through a same-origin object URL instead, which makes
 // the download attribute (and its filename) apply. Falls back to opening
 // the URL in a new tab when the fetch fails (no CORS, offline, etc.).
-function downloadEpisode(btn) {
-  var url = btn.getAttribute('data-src');
-  var original = btn.innerHTML;
+const downloadEpisode = async (btn) => {
+  const url = btn.getAttribute('data-src');
+  const original = btn.innerHTML;
   btn.disabled = true;
   btn.innerHTML =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
     '<path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Downloading\u2026';
-  fetch(url, { mode: 'cors' })
-    .then(function(response) {
-      if (!response.ok) { throw new Error('HTTP ' + response.status); }
-      return response.blob();
-    })
-    .then(function(blob) {
-      var objectUrl = URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      var filename = url.split('/').pop().split('?')[0] || 'episode.mp3';
-      a.href = objectUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(objectUrl);
-    })
-    .catch(function() {
-      window.open(url, '_blank', 'noopener');
-    })
-    .finally(function() {
-      btn.disabled = false;
-      btn.innerHTML = original;
-    });
-}
+  try {
+    const response = await fetch(url, { mode: 'cors' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = url.split('/').pop().split('?')[0] || 'episode.mp3';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(objectUrl);
+  } catch {
+    window.open(url, '_blank', 'noopener');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = original;
+  }
+};
+
+// Download buttons are static; one delegated handler covers them all.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.download-button');
+  if (btn) downloadEpisode(btn);
+});
 </script>
 </body>
 </html>

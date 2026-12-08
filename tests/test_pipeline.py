@@ -257,8 +257,7 @@ def test_env_bool_override_coerces_and_ignores_junk():
 # --------------------------------------------------------------------------- #
 if __name__ == "__main__":
     failures = 0
-    tests = [(name, fn) for name, fn in sorted(globals().items())
-             if name.startswith("test_") and callable(fn)]
+    tests = [(name, fn) for name, fn in sorted(globals().items()) if name.startswith("test_") and callable(fn)]
     for name, fn in tests:
         try:
             fn()
